@@ -1,7 +1,7 @@
 {
   "name": "PRL Scan — Inspección de Maquinaria",
   "short_name": "PRL Scan",
-  "description": "Captura offline de equipos de trabajo y exportación a plantilla TD_EXCEL_MAQUINARIA.xlsx",
+  "description": "Captura offline de equipos de trabajo, lectura de placas con Gemini IA y exportación exacta a TD_EXCEL_MAQUINARIA.xlsx",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

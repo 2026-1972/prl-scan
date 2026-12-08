@@ -1,4 +1,4 @@
-/* PRL Scan v1.0.1 — Aplicación offline de captura de maquinaria y exportación exacta a Carga Exel */
+/* PRL Scan v2.0 — Offline + Google Gemini IA (lectura de placas y manuales) + Exportación exacta Carga Exel */
 (function () {
   "use strict";
 
@@ -6,6 +6,8 @@
   const STORE = "records";
   const ACTIVE_VISIT_KEY = "prlscan_active_visit_id";
   const INHERIT_PREF_KEY = "prlscan_inherit_enabled";
+  const AI_KEY_STORAGE = "prlscan_gemini_api_key";
+  const AI_MODEL_STORAGE = "prlscan_gemini_model";
   const TEMPLATE_RECORD_ID = "__custom_xlsx_template__";
   const BUNDLED_TEMPLATE_URL = "./TD_EXCEL_MAQUINARIA.xlsx";
 
@@ -23,7 +25,6 @@
   ];
 
   // IMPORTANTE: el 6º valor conserva el texto exacto de Hoja1!C6 (incluyendo la coma y espacio final)
-  // para que la validación de datos de Excel y la plataforma de carga masiva no devuelvan error.
   const MACHINE_TYPES = [
     {
       value: "EQUIPO FIJO O PORTÁTIL (TORNO, BRAZO ROBOT, RADIAL,...)",
@@ -74,6 +75,18 @@
     { key: "maintRecord", label: "Registro mantenimientos (R)" }
   ];
 
+  const AI_PROPOSAL_FIELD_META = [
+    { key: "name", label: "E. Nombre de la máquina" },
+    { key: "manufacturer", label: "F. Fabricante" },
+    { key: "model", label: "G. Modelo" },
+    { key: "serial", label: "H. Número de serie" },
+    { key: "yearFab", label: "I. Año de fabricación" },
+    { key: "machineType", label: "D. Tipo de máquina" },
+    { key: "configuration", label: "C. Simple / Compuesta" },
+    { key: "ceChassis", label: "M. Marcado CE en chasis" },
+    { key: "authRequired", label: "O. Autorización de uso" }
+  ];
+
   const INHERITABLE_KEYS = ["department", "puesto", "maintSpec", "maintRecord"];
 
   let db = null;
@@ -85,6 +98,8 @@
   let selectedPhotoKind = "placa";
   let lastPhotoSource = "camera";
   let currentInheritedFlags = {};
+  let batchRunning = false;
+  let batchAbort = false;
 
   const $ = sel => document.querySelector(sel);
   const $$ = sel => Array.from(document.querySelectorAll(sel));
@@ -120,6 +135,36 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function displayValueForField(key, val) {
+    if (!val) return "";
+    if (key === "machineType") {
+      const m = MACHINE_TYPES.find(t => t.value === val);
+      return m ? m.title : val;
+    }
+    return val;
+  }
+
+  // --- Clave API de Gemini (solo localStorage, nunca en IndexedDB ni backups JSON) ---
+  function getApiKey() {
+    return (localStorage.getItem(AI_KEY_STORAGE) || "").trim();
+  }
+
+  function getAiModel() {
+    return (localStorage.getItem(AI_MODEL_STORAGE) || window.PRLGeminiAI.DEFAULT_MODEL).trim();
+  }
+
+  function updateAiHeaderBadge() {
+    const btn = $("#btnAiSettings");
+    const hasKey = Boolean(getApiKey());
+    if (hasKey) {
+      btn.textContent = "IA activa";
+      btn.className = "ai-badge on";
+    } else {
+      btn.textContent = "IA";
+      btn.className = "ai-badge off";
+    }
   }
 
   // --- IndexedDB ---
@@ -169,7 +214,7 @@
     });
   }
 
-  // Normaliza registros heredados de v0.3.1 sin perder datos
+  // Normaliza registros heredados de v0.3.1 / v1.0 sin perder datos
   function normalizeEquipment(raw) {
     const eq = { ...raw };
     if (eq.configuration) {
@@ -179,6 +224,7 @@
     if (!eq.yearFab && eq.year) eq.yearFab = eq.year;
     if (!Array.isArray(eq.photos)) eq.photos = [];
     if (!Array.isArray(eq.notes)) eq.notes = [];
+    if (!Array.isArray(eq.manuals)) eq.manuals = [];
     return eq;
   }
 
@@ -187,6 +233,14 @@
       const v = eq[f.key];
       return v === undefined || v === null || String(v).trim() === "";
     });
+  }
+
+  function needsBatchAi(eq) {
+    if (!eq.photos || !eq.photos.length) return false;
+    if (eq.aiProposal) return false;
+    if (eq.aiAnalyzedAt) return false;
+    // Pendiente si falta al menos algún campo clave de placa/tipo
+    return !eq.manufacturer || !eq.model || !eq.serial || !eq.machineType || !eq.name || eq.name === "Máquina sin nombre";
   }
 
   function getVisits() {
@@ -221,9 +275,8 @@
       .map(normalizeEquipment);
   }
 
-  // --- Inicialización de controles dinámicos (pills y tarjetas de Tipo de máquina) ---
+  // --- Inicialización de controles dinámicos ---
   function initStaticControls() {
-    // Rellenar grupos Lista 4 y Lista 2
     $$(".pill-group[data-list]").forEach(group => {
       const list = group.dataset.list === "lista4" ? LISTA_4 : LISTA_2;
       group.innerHTML = "";
@@ -238,7 +291,6 @@
       });
     });
 
-    // Rellenar tarjetas de Tipo de máquina (D)
     const typeHost = $("#machineTypeCards");
     typeHost.innerHTML = "";
     MACHINE_TYPES.forEach(item => {
@@ -254,7 +306,6 @@
       typeHost.appendChild(btn);
     });
 
-    // Eventos de los grupos de pills del formulario
     $$(".pill-group[data-target]").forEach(group => {
       const target = group.dataset.target;
       group.addEventListener("click", e => {
@@ -267,7 +318,6 @@
       });
     });
 
-    // Pills de tipo de foto
     $("#photoKindPills").addEventListener("click", e => {
       const btn = e.target.closest(".pill");
       if (!btn) return;
@@ -275,7 +325,6 @@
       $$("#photoKindPills .pill").forEach(p => p.classList.toggle("active", p === btn));
     });
 
-    // Detectar cambios manuales en inputs para actualizar progreso y quitar etiqueta "Heredado"
     const form = $("#equipmentForm");
     form.addEventListener("input", e => {
       const name = e.target.name;
@@ -295,7 +344,6 @@
     const input = form.elements[name];
     if (input) input.value = value ?? "";
 
-    // Sincronizar pills si aplica
     const group = form.querySelector(`.pill-group[data-target="${name}"]`);
     if (group) {
       group.querySelectorAll(".pill").forEach(btn => {
@@ -303,7 +351,6 @@
       });
     }
 
-    // Sincronizar tarjetas de Tipo de máquina
     if (name === "machineType") {
       $$("#machineTypeCards .type-card").forEach(card => {
         card.classList.toggle("active", card.dataset.value === value);
@@ -346,8 +393,7 @@
       department: f.elements.department.value.trim(),
       puesto: f.elements.puesto.value.trim(),
       configuration: f.elements.configuration.value,
-      // NO hacer .trim() a machineType para respetar el espacio final literal de Hoja1!C6
-      machineType: f.elements.machineType.value,
+      machineType: f.elements.machineType.value, // SIN .trim() por Hoja1!C6
       name: f.elements.name.value.trim(),
       manufacturer: f.elements.manufacturer.value.trim(),
       model: f.elements.model.value.trim(),
@@ -366,6 +412,9 @@
       extraNotes: f.elements.extraNotes.value.trim(),
       photos: old.photos || [],
       notes: old.notes || [],
+      manuals: old.manuals || [],
+      aiProposal: old.aiProposal || null,
+      aiAnalyzedAt: old.aiAnalyzedAt || null,
       createdAt: old.createdAt || Date.now(),
       updatedAt: Date.now()
     };
@@ -384,6 +433,121 @@
       badge.className = "completeness-badge";
     }
   }
+
+  // --- Modal Ajustes de IA ---
+  function populateModelSelect(models, selectedId) {
+    const sel = $("#aiModelSelect");
+    const list = models && models.length
+      ? models
+      : window.PRLGeminiAI.PREFERRED_MODELS.slice(0, 5).map(id => ({ id, displayName: id }));
+    sel.innerHTML = "";
+    list.forEach(m => {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.displayName && m.displayName !== m.id ? `${m.id} (${m.displayName})` : m.id;
+      sel.appendChild(opt);
+    });
+    if (selectedId && !list.some(m => m.id === selectedId)) {
+      const opt = document.createElement("option");
+      opt.value = selectedId;
+      opt.textContent = selectedId;
+      sel.prepend(opt);
+    }
+    sel.value = selectedId || list[0].id;
+  }
+
+  function openAiModal() {
+    const key = getApiKey();
+    const model = getAiModel();
+    $("#aiApiKeyInput").value = key;
+    $("#aiApiKeyInput").type = "password";
+    $("#btnToggleKeyVis").textContent = "Ver";
+    populateModelSelect(null, model);
+
+    const status = $("#aiSettingsStatus");
+    if (key) {
+      status.className = "ai-status-box ok small-text";
+      status.textContent = `Clave guardada en este navegador. Modelo seleccionado: ${model}.`;
+    } else {
+      status.className = "ai-status-box muted small-text";
+      status.textContent = "Sin clave guardada. Pega tu clave de Google AI Studio y pulsa 'Guardar y probar conexión'.";
+    }
+    $("#aiSettingsModal").hidden = false;
+  }
+
+  function closeAiModal() {
+    $("#aiSettingsModal").hidden = true;
+  }
+
+  $("#btnAiSettings").onclick = openAiModal;
+  $("#btnOpenAiFromEditor").onclick = openAiModal;
+  $("#btnCloseAiModal").onclick = closeAiModal;
+  $("#aiSettingsModal").onclick = e => {
+    if (e.target === $("#aiSettingsModal")) closeAiModal();
+  };
+
+  $("#btnToggleKeyVis").onclick = () => {
+    const inp = $("#aiApiKeyInput");
+    const showing = inp.type === "text";
+    inp.type = showing ? "password" : "text";
+    $("#btnToggleKeyVis").textContent = showing ? "Ver" : "Ocultar";
+  };
+
+  $("#btnSaveTestAi").onclick = async () => {
+    const key = $("#aiApiKeyInput").value.trim();
+    const preferred = $("#aiModelSelect").value;
+    const status = $("#aiSettingsStatus");
+    if (!key) {
+      status.className = "ai-status-box err small-text";
+      status.textContent = "Pega primero una clave API de Google AI Studio (empieza por AIza...).";
+      return;
+    }
+    if (!navigator.onLine) {
+      localStorage.setItem(AI_KEY_STORAGE, key);
+      localStorage.setItem(AI_MODEL_STORAGE, preferred);
+      updateAiHeaderBadge();
+      status.className = "ai-status-box ok small-text";
+      status.textContent = "Clave guardada localmente (estás sin conexión; se probará en cuanto vuelvas a estar Online).";
+      return;
+    }
+
+    $("#btnSaveTestAi").disabled = true;
+    status.className = "ai-status-box muted small-text";
+    status.textContent = "Probando conexión con Google Gemini API y detectando modelos disponibles…";
+
+    try {
+      const { models, chosenModel } = await window.PRLGeminiAI.testAndDiscoverModels(key, preferred);
+      localStorage.setItem(AI_KEY_STORAGE, key);
+      localStorage.setItem(AI_MODEL_STORAGE, chosenModel);
+      populateModelSelect(models, chosenModel);
+      updateAiHeaderBadge();
+      status.className = "ai-status-box ok small-text";
+      status.textContent = `IA conectada correctamente. Modelo activo: ${chosenModel} (${models.length} modelos compatibles detectados).`;
+    } catch (err) {
+      status.className = "ai-status-box err small-text";
+      status.textContent = err.message;
+    } finally {
+      $("#btnSaveTestAi").disabled = false;
+    }
+  };
+
+  $("#aiModelSelect").onchange = e => {
+    if (getApiKey()) {
+      localStorage.setItem(AI_MODEL_STORAGE, e.target.value);
+    }
+  };
+
+  $("#btnClearAiKey").onclick = () => {
+    if (!getApiKey() && !$("#aiApiKeyInput").value) return;
+    if (!confirm("¿Borrar la clave API de Gemini de este navegador?")) return;
+    localStorage.removeItem(AI_KEY_STORAGE);
+    localStorage.removeItem(AI_MODEL_STORAGE);
+    $("#aiApiKeyInput").value = "";
+    updateAiHeaderBadge();
+    const status = $("#aiSettingsStatus");
+    status.className = "ai-status-box muted small-text";
+    status.textContent = "Clave eliminada de este navegador.";
+  };
 
   // --- Render principal ---
   async function refreshAll() {
@@ -427,7 +591,6 @@
       ${active.notes ? `<span><strong>Notas:</strong> ${escapeHtml(active.notes)}</span>` : ""}
     `;
 
-    // Sugerencias de Departamento y Puesto de esta visita
     const depts = [...new Set(eqs.map(e => e.department).filter(Boolean))];
     const puestos = [...new Set(eqs.map(e => e.puesto).filter(Boolean))];
     $("#deptSuggestions").innerHTML = depts.map(d => `<option value="${escapeHtml(d)}"></option>`).join("");
@@ -442,6 +605,7 @@
     if (!active) {
       $("#recordsHeading").textContent = "2. Máquinas registradas";
       $("#recordsCounter").textContent = "0";
+      $("#batchAiBar").hidden = true;
       host.innerHTML = `<p class="muted small-text">Crea una visita arriba para comenzar a registrar equipos.</p>`;
       return;
     }
@@ -449,6 +613,29 @@
     const eqs = getVisitEquipments(active.id);
     $("#recordsHeading").textContent = `2. Máquinas de ${active.company}`;
     $("#recordsCounter").textContent = String(eqs.length);
+
+    // Barra de análisis IA en bloque (para fotos sacadas en modo offline)
+    const pendingAi = eqs.filter(needsBatchAi);
+    const withProposal = eqs.filter(e => Boolean(e.aiProposal));
+    const batchBar = $("#batchAiBar");
+    if (pendingAi.length > 0 || batchRunning || withProposal.length > 0) {
+      batchBar.hidden = false;
+      const btnBatch = $("#btnBatchAnalyze");
+      btnBatch.hidden = pendingAi.length === 0 && !batchRunning;
+      btnBatch.textContent = `Analizar pendientes con IA (${pendingAi.length})`;
+      btnBatch.disabled = batchRunning;
+      if (!batchRunning) {
+        if (pendingAi.length > 0 && withProposal.length > 0) {
+          $("#batchAiStatus").textContent = `${pendingAi.length} equipo(s) con fotos sin analizar y ${withProposal.length} propuesta(s) IA listas para revisar.`;
+        } else if (pendingAi.length > 0) {
+          $("#batchAiStatus").textContent = `Tienes ${pendingAi.length} equipo(s) con fotos listos para leer en bloque al tener cobertura.`;
+        } else {
+          $("#batchAiStatus").textContent = `${withProposal.length} equipo(s) con propuesta IA lista. Abre su ficha para revisar y aplicar.`;
+        }
+      }
+    } else {
+      batchBar.hidden = true;
+    }
 
     const filtered = query
       ? eqs.filter(e => [e.name, e.serial, e.department, e.puesto, e.manufacturer, e.model].join(" ").toLowerCase().includes(query))
@@ -468,6 +655,7 @@
       card.className = "record";
       const photoCount = eq.photos?.length || 0;
       const noteCount = (eq.notes?.length || 0) + (eq.extraNotes ? 1 : 0);
+      const manualCount = eq.manuals?.length || 0;
 
       card.innerHTML = `
         <div class="record-top">
@@ -478,13 +666,17 @@
         </div>
         <p>${escapeHtml([eq.department, eq.puesto, eq.manufacturer, eq.model].filter(Boolean).join(" · ") || "Sin datos de ubicación")}</p>
         <div class="record-meta">
+          ${eq.aiProposal ? `<span class="chip ai">Propuesta IA lista</span>` : ""}
           ${eq.serial ? `<span class="chip">S/N: ${escapeHtml(eq.serial)}</span>` : `<span class="chip warn">Sin nº serie</span>`}
           ${eq.configuration ? `<span class="chip">${escapeHtml(eq.configuration)}</span>` : ""}
           <span class="chip">${photoCount} foto${photoCount === 1 ? "" : "s"}</span>
+          ${manualCount ? `<span class="chip ok">${manualCount} manual${manualCount === 1 ? "" : "es"}</span>` : ""}
           ${noteCount ? `<span class="chip">${noteCount} nota${noteCount === 1 ? "" : "s"}</span>` : ""}
         </div>
         <div class="record-actions">
-          <button type="button" class="small" data-act="edit">Editar ficha y fotos</button>
+          <button type="button" class="small ${eq.aiProposal ? "btn-ai" : ""}" data-act="edit">
+            ${eq.aiProposal ? "Revisar propuesta IA" : "Editar ficha y fotos"}
+          </button>
           <button type="button" class="secondary small" data-act="duplicate">Duplicar</button>
           <button type="button" class="danger-ghost small" data-act="delete">Eliminar</button>
         </div>
@@ -693,6 +885,9 @@
       extraNotes: "",
       photos: [],
       notes: [],
+      manuals: [],
+      aiProposal: null,
+      aiAnalyzedAt: null,
       createdAt: Date.now(),
       updatedAt: Date.now()
     };
@@ -706,6 +901,8 @@
     copy.serial = "";
     copy.photos = [];
     copy.notes = [];
+    copy.aiProposal = null;
+    copy.aiAnalyzedAt = null;
     copy.createdAt = Date.now();
     copy.updatedAt = Date.now();
     openEditor(copy, false);
@@ -717,7 +914,11 @@
     pendingPhoto = null;
     $("#preview").hidden = true;
     $("#notePanel").hidden = true;
+    $("#manualAddBox").hidden = true;
+    $("#manualSearchResults").hidden = true;
+    $("#manualSearchStatus").textContent = "";
     $("#compressionInfo").textContent = "";
+    $("#aiAnalyzeStatus").textContent = "Saca foto de la placa o general y pulsa para extraer marca, modelo, serie, año, tipo y CE. Nunca sobrescribe sin tu revisión.";
 
     const f = $("#equipmentForm");
     f.reset();
@@ -749,6 +950,8 @@
 
     renderPhotos();
     renderNotes();
+    renderSavedManuals();
+    renderAiProposal(currentEquipment.aiProposal);
     updateCompletenessUI();
     $("#editor").hidden = false;
     $("#editor").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -760,6 +963,8 @@
     $("#editor").hidden = true;
     $("#preview").hidden = true;
     $("#notePanel").hidden = true;
+    $("#aiProposalCard").hidden = true;
+    $("#manualSearchResults").hidden = true;
     $("#equipmentForm").reset();
   }
 
@@ -772,14 +977,12 @@
       $("#equipmentForm").elements.name.value = eq.name;
     }
 
-    // Marcar automáticamente como Completada si los 14 obligatorios están rellenos y estaba en Borrador
     if (getMissingRequired(eq).length === 0 && eq.status === "Borrador") {
       eq.status = "Completada";
     }
 
     await dbPut(eq);
 
-    // Actualizar últimos campos repetitivos de la visita activa para heredarlos en la siguiente máquina
     if (eq.visitId) {
       const visit = allRecords.find(r => r.id === eq.visitId);
       if (visit) {
@@ -824,6 +1027,344 @@
     const saved = await saveCurrentEquipment();
     if (saved) {
       startNewMachine();
+    }
+  };
+
+  // --- Lectura de placa / máquina con Google Gemini IA (con revisión previa) ---
+  function renderAiProposal(proposal) {
+    const card = $("#aiProposalCard");
+    if (!proposal || !proposal.fields) {
+      card.hidden = true;
+      return;
+    }
+
+    const currentForm = readFormEquipment();
+    $("#aiProposalMeta").textContent = `${proposal.modelUsed || "Gemini"} · ${proposal.photoCount || 1} foto(s) analizada(s)`;
+    $("#aiProposalSummary").textContent = proposal.summary || "Revisa los campos detectados y marca los que quieras aplicar a la ficha.";
+
+    const host = $("#aiProposalFields");
+    host.innerHTML = "";
+    let countDetected = 0;
+
+    AI_PROPOSAL_FIELD_META.forEach(meta => {
+      const proposed = proposal.fields[meta.key];
+      if (!proposed) return;
+      countDetected++;
+
+      const currentVal = currentForm[meta.key] || "";
+      const hasConflict = Boolean(currentVal && currentVal !== proposed);
+      const conf = proposal.confidence?.[meta.key] || "media";
+
+      const row = document.createElement("label");
+      row.className = "ai-check-row";
+      row.innerHTML = `
+        <input type="checkbox" data-ai-key="${meta.key}" ${hasConflict ? "" : "checked"}>
+        <div>
+          <div class="ai-field-head">
+            <strong>${escapeHtml(meta.label)}</strong>
+            <span class="conf-pill ${conf}">Confianza ${conf}</span>
+          </div>
+          <div class="ai-val">${escapeHtml(displayValueForField(meta.key, proposed))}</div>
+          ${hasConflict ? `<div class="ai-diff">Ya tienes escrito: "${escapeHtml(displayValueForField(meta.key, currentVal))}" (desmarcado por seguridad)</div>` : ""}
+        </div>
+      `;
+      host.appendChild(row);
+    });
+
+    if (!countDetected) {
+      host.innerHTML = `<p class="muted small-text">No se pudieron leer campos claros en las fotografías. Prueba con una foto más cerca y enfocada de la chapa.</p>`;
+    }
+
+    if (proposal.extraSpecs) {
+      $("#aiExtraSpecsText").textContent = proposal.extraSpecs;
+      $("#aiIncludeExtraSpecs").checked = true;
+      $("#aiExtraSpecsWrap").hidden = false;
+    } else {
+      $("#aiExtraSpecsWrap").hidden = true;
+    }
+
+    card.hidden = false;
+    card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function applyAiProposal(onlyEmpty) {
+    if (!currentEquipment?.aiProposal) return;
+    const proposal = currentEquipment.aiProposal;
+    const currentForm = readFormEquipment();
+    let appliedCount = 0;
+
+    $$("#aiProposalFields input[type=checkbox][data-ai-key]").forEach(cb => {
+      if (!cb.checked) return;
+      const key = cb.dataset.aiKey;
+      const val = proposal.fields[key];
+      if (!val) return;
+      if (onlyEmpty && currentForm[key]) return;
+      setFieldValue(key, val, false);
+      appliedCount++;
+    });
+
+    if (proposal.extraSpecs && $("#aiIncludeExtraSpecs").checked) {
+      const notesEl = $("#equipmentForm").elements.extraNotes;
+      const curNotes = notesEl.value.trim();
+      const specLine = `[Placa IA] ${proposal.extraSpecs}`;
+      if (!curNotes.includes(proposal.extraSpecs)) {
+        notesEl.value = curNotes ? `${curNotes}\n${specLine}` : specLine;
+      }
+    }
+
+    currentEquipment.aiProposal = null;
+    currentEquipment.aiAnalyzedAt = proposal.analyzedAt || new Date().toISOString();
+    $("#aiProposalCard").hidden = true;
+    $("#aiAnalyzeStatus").textContent = `Aplicados ${appliedCount} campo(s) de la lectura IA. Revisa la ficha y guarda cuando quieras.`;
+    updateCompletenessUI();
+  }
+
+  $("#btnApplyAiSelected").onclick = () => applyAiProposal(false);
+  $("#btnApplyAiEmptyOnly").onclick = () => applyAiProposal(true);
+  $("#btnDiscardAiProposal").onclick = () => {
+    if (currentEquipment) currentEquipment.aiProposal = null;
+    $("#aiProposalCard").hidden = true;
+  };
+
+  $("#btnAnalyzePhotos").onclick = async () => {
+    if (!currentEquipment) return;
+    if (!getApiKey()) {
+      openAiModal();
+      return;
+    }
+    if (!navigator.onLine) {
+      $("#aiAnalyzeStatus").textContent = "Estás sin cobertura. Guarda la ficha con sus fotos y usa 'Analizar pendientes con IA' al salir de la nave.";
+      return;
+    }
+    const photos = currentEquipment.photos || [];
+    if (!photos.length) {
+      $("#aiAnalyzeStatus").textContent = "Primero haz o selecciona al menos una fotografía (de placa o general) y pulsa 'Sí, guardar foto'.";
+      return;
+    }
+
+    const btn = $("#btnAnalyzePhotos");
+    btn.disabled = true;
+    $("#aiAnalyzeStatus").textContent = `Analizando ${Math.min(photos.length, 3)} fotografía(s) con Google Gemini (${getAiModel()})…`;
+
+    try {
+      const formSnapshot = readFormEquipment();
+      const proposal = await window.PRLGeminiAI.analyzeMachinePhotos(
+        getApiKey(),
+        getAiModel(),
+        photos,
+        { existingName: formSnapshot.name }
+      );
+      currentEquipment.aiProposal = proposal;
+      currentEquipment.aiAnalyzedAt = proposal.analyzedAt;
+      renderAiProposal(proposal);
+      $("#aiAnalyzeStatus").textContent = "Lectura completada. Revisa la propuesta arriba antes de aplicar.";
+    } catch (err) {
+      $("#aiAnalyzeStatus").textContent = "Error IA: " + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  // --- Análisis IA en bloque para visitas sacadas offline ---
+  $("#btnBatchAnalyze").onclick = async () => {
+    const visit = getActiveVisit();
+    if (!visit) return;
+    if (!getApiKey()) {
+      openAiModal();
+      return;
+    }
+    if (!navigator.onLine) {
+      $("#batchAiStatus").textContent = "Necesitas conexión a internet para ejecutar el análisis en bloque.";
+      return;
+    }
+
+    const pending = getVisitEquipments(visit.id).filter(needsBatchAi);
+    if (!pending.length) return;
+
+    batchRunning = true;
+    batchAbort = false;
+    $("#btnBatchAnalyze").disabled = true;
+    $("#btnStopBatchAi").hidden = false;
+
+    let okCount = 0;
+    let errCount = 0;
+
+    for (let i = 0; i < pending.length; i++) {
+      if (batchAbort) break;
+      const eq = pending[i];
+      $("#batchAiStatus").textContent = `Analizando ${i + 1} de ${pending.length}: ${eq.name || "Equipo sin nombre"}…`;
+      try {
+        const proposal = await window.PRLGeminiAI.analyzeMachinePhotos(
+          getApiKey(),
+          getAiModel(),
+          eq.photos,
+          { existingName: eq.name }
+        );
+        eq.aiProposal = proposal;
+        eq.aiAnalyzedAt = proposal.analyzedAt;
+        eq.updatedAt = Date.now();
+        await dbPut(eq);
+        okCount++;
+      } catch (err) {
+        errCount++;
+        $("#batchAiStatus").textContent = `Aviso en "${eq.name || "Equipo"}": ${err.message}`;
+        // Si es 429 o fallo de clave, parar para no quemar peticiones
+        if (/429|clave|403|400/i.test(err.message)) {
+          batchAbort = true;
+          break;
+        }
+      }
+    }
+
+    batchRunning = false;
+    $("#btnStopBatchAi").hidden = true;
+    await refreshAll();
+    $("#batchAiStatus").textContent = batchAbort
+      ? `Análisis detenido: ${okCount} listo(s) para revisar, ${errCount} con error.`
+      : `Análisis en bloque completado: ${okCount} propuesta(s) listas para revisar${errCount ? ` (${errCount} con error)` : ""}.`;
+  };
+
+  $("#btnStopBatchAi").onclick = () => {
+    batchAbort = true;
+    $("#batchAiStatus").textContent = "Deteniendo al acabar la máquina actual…";
+  };
+
+  // --- Buscador asistido de manuales en castellano ---
+  function renderSavedManuals() {
+    const manuals = currentEquipment?.manuals || [];
+    $("#savedManualsChip").textContent = `${manuals.length} enlace${manuals.length === 1 ? "" : "s"}`;
+    const host = $("#savedManualsList");
+    host.innerHTML = "";
+    const curManualSpanish = $("#equipmentForm").elements.manualSpanish.value;
+
+    manuals.forEach((m, idx) => {
+      const div = document.createElement("div");
+      div.className = "saved-manual-row";
+      div.innerHTML = `
+        <a href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.title || m.url)} ↗</a>
+        <div class="manual-link-actions">
+          <small class="muted">${escapeHtml(m.source || "Guardado")}</small>
+          ${curManualSpanish !== "SI" ? `<button type="button" class="small" data-act="mark-si">Marcar Col. P = SI</button>` : ""}
+          <button type="button" class="secondary small" data-act="remove">Quitar</button>
+        </div>
+      `;
+      const markBtn = div.querySelector('[data-act="mark-si"]');
+      if (markBtn) {
+        markBtn.onclick = () => {
+          setFieldValue("manualSpanish", "SI", false);
+          updateCompletenessUI();
+          renderSavedManuals();
+        };
+      }
+      div.querySelector('[data-act="remove"]').onclick = () => {
+        currentEquipment.manuals.splice(idx, 1);
+        renderSavedManuals();
+      };
+      host.appendChild(div);
+    });
+  }
+
+  function addManualLink(title, url, source) {
+    if (!currentEquipment) return;
+    const cleanUrl = String(url || "").trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      alert("Introduce una URL válida que empiece por https:// o http://");
+      return;
+    }
+    currentEquipment.manuals = currentEquipment.manuals || [];
+    if (currentEquipment.manuals.some(m => m.url === cleanUrl)) {
+      $("#manualSearchStatus").textContent = "Ese enlace ya estaba guardado en esta ficha.";
+      return;
+    }
+    currentEquipment.manuals.push({
+      title: String(title || cleanUrl).trim(),
+      url: cleanUrl,
+      source: source || "Manual",
+      date: new Date().toISOString()
+    });
+    renderSavedManuals();
+    $("#manualSearchStatus").textContent = "Manual guardado en la ficha (se incluirá en el paquete auxiliar ZIP).";
+  }
+
+  $("#btnGoogleManualPdf").onclick = () => {
+    const urls = window.PRLGeminiAI.buildDirectGoogleUrls(readFormEquipment());
+    window.open(urls.pdfUrl, "_blank", "noopener,noreferrer");
+  };
+
+  $("#btnGoogleSpecSheet").onclick = () => {
+    const urls = window.PRLGeminiAI.buildDirectGoogleUrls(readFormEquipment());
+    window.open(urls.specUrl, "_blank", "noopener,noreferrer");
+  };
+
+  $("#btnToggleAddManual").onclick = () => {
+    const box = $("#manualAddBox");
+    box.hidden = !box.hidden;
+    if (!box.hidden) {
+      const eq = readFormEquipment();
+      $("#manualTitleInput").value = [eq.manufacturer, eq.model, eq.name].filter(Boolean).join(" ") || "Manual de instrucciones";
+      $("#manualUrlInput").value = "";
+      $("#manualUrlInput").focus();
+    }
+  };
+
+  $("#btnCancelManualUrl").onclick = () => { $("#manualAddBox").hidden = true; };
+  $("#btnSaveManualUrl").onclick = () => {
+    addManualLink($("#manualTitleInput").value, $("#manualUrlInput").value, "Añadido manual");
+    $("#manualAddBox").hidden = true;
+  };
+
+  $("#btnSearchManualAi").onclick = async () => {
+    if (!currentEquipment) return;
+    if (!getApiKey()) {
+      openAiModal();
+      return;
+    }
+    if (!navigator.onLine) {
+      $("#manualSearchStatus").textContent = "Sin conexión. Necesitas cobertura para buscar manuales en internet.";
+      return;
+    }
+
+    const eq = readFormEquipment();
+    const btn = $("#btnSearchManualAi");
+    btn.disabled = true;
+    $("#manualSearchResults").hidden = true;
+    $("#manualSearchStatus").textContent = "Buscando manuales oficiales en castellano con Gemini + Google Search…";
+
+    try {
+      const res = await window.PRLGeminiAI.searchManuals(getApiKey(), getAiModel(), eq);
+      const host = $("#manualSearchResults");
+      host.innerHTML = "";
+
+      if (res.summary) {
+        const p = document.createElement("p");
+        p.className = "manual-res-summary";
+        p.textContent = res.summary;
+        host.appendChild(p);
+      }
+
+      if (res.links.length) {
+        res.links.forEach(item => {
+          const row = document.createElement("div");
+          row.className = "manual-link-item";
+          row.innerHTML = `
+            <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)} ↗</a>
+            <div class="manual-link-actions">
+              <button type="button" class="small" data-act="save">Guardar en ficha</button>
+              <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="link-btn">Comprobar documento</a>
+            </div>
+          `;
+          row.querySelector('[data-act="save"]').onclick = () => addManualLink(item.title, item.url, item.source);
+          host.appendChild(row);
+        });
+        $("#manualSearchStatus").textContent = `${res.links.length} enlace(s) encontrados. Ábrelo para verificar que corresponde al modelo y pulsa 'Guardar en ficha'.`;
+      } else {
+        $("#manualSearchStatus").textContent = "Gemini no encontró enlaces directos verificables. Prueba con el botón 'Google (PDF castellano)'.";
+      }
+      host.hidden = false;
+    } catch (err) {
+      $("#manualSearchStatus").textContent = "No se pudo completar la búsqueda con IA: " + err.message + " (puedes usar el botón 'Google (PDF castellano)').";
+    } finally {
+      btn.disabled = false;
     }
   };
 
@@ -880,7 +1421,6 @@
     if (!files.length) return;
     lastPhotoSource = source;
 
-    // Selección única (cámara o galería): muestra vista previa para revisar antes de guardar
     if (files.length === 1) {
       const file = files[0];
       $("#compressionInfo").textContent = "Comprimiendo fotografía…";
@@ -905,7 +1445,6 @@
       return;
     }
 
-    // Selección múltiple desde galería: comprime y añade el lote automáticamente
     if (!currentEquipment) return;
     currentEquipment.photos = currentEquipment.photos || [];
     pendingPhoto = null;
@@ -929,9 +1468,7 @@
         added++;
         totalOrig += res.originalBytes;
         totalComp += res.compressedBytes;
-      } catch (_) {
-        // Continúa con el resto de imágenes si alguna falla
-      }
+      } catch (_) {}
     }
     resetPhotoInputs();
     renderPhotos();
@@ -1185,7 +1722,7 @@
     }
   };
 
-  // --- Exportar Paquete Auxiliar (Fotos etiquetadas + Observaciones + Informe HTML) ---
+  // --- Exportar Paquete Auxiliar (Fotos + Manuales + Observaciones + Informe HTML) ---
   $("#btnExportAuxZip").onclick = async () => {
     const visit = getActiveVisit();
     if (!visit) return;
@@ -1195,11 +1732,11 @@
       return;
     }
 
-    $("#exportStatus").textContent = "Empaquetando fotografías y observaciones en ZIP…";
+    $("#exportStatus").textContent = "Empaquetando fotografías, manuales y observaciones en ZIP…";
     try {
       const zipFiles = [];
       const obsLines = [
-        `PRL SCAN v1.0 - RESUMEN DE OBSERVACIONES`,
+        `PRL SCAN v2.0 - RESUMEN DE OBSERVACIONES Y MANUALES`,
         `Empresa: ${visit.company}`,
         `Centro: ${visit.center}`,
         `Fecha: ${visit.date}`,
@@ -1210,6 +1747,7 @@
 
       const htmlCards = [];
       let totalPhotos = 0;
+      let totalManuals = 0;
 
       eqs.forEach((eq, i) => {
         const num = String(i + 1).padStart(2, "0");
@@ -1223,7 +1761,7 @@
           zipFiles.push({
             name: photoPath,
             data: dataUrlToUint8Array(p.data),
-            compress: false // JPEG ya está comprimido
+            compress: false
           });
           photoNames.push(photoPath);
           totalPhotos++;
@@ -1233,11 +1771,15 @@
         if (eq.extraNotes) eqNotes.push(eq.extraNotes);
         (eq.notes || []).forEach(n => eqNotes.push(`[${n.kind || "nota"}] ${n.text}`));
 
+        const eqManuals = eq.manuals || [];
+        totalManuals += eqManuals.length;
+
         const missing = getMissingRequired(eq).map(m => m.label);
-        if (eqNotes.length || missing.length) {
+        if (eqNotes.length || eqManuals.length || missing.length) {
           obsLines.push(`${num}. ${eq.name || "Sin nombre"} (S/N: ${eq.serial || "—"}) · ${eq.department || "—"} / ${eq.puesto || "—"}`);
           if (missing.length) obsLines.push(`   Pendiente obligatorio: ${missing.join(", ")}`);
           eqNotes.forEach(t => obsLines.push(`   Nota: ${t}`));
+          eqManuals.forEach(m => obsLines.push(`   Manual: ${m.title || m.url} -> ${m.url}`));
           obsLines.push("");
         }
 
@@ -1248,6 +1790,7 @@
             <p><strong>Marca / Modelo / Años:</strong> ${escapeHtml(eq.manufacturer || "—")} / ${escapeHtml(eq.model || "—")} · Fab: ${escapeHtml(eq.yearFab || "—")} · Compra: ${escapeHtml(eq.yearBuy || "—")}</p>
             <p><strong>Clasificación:</strong> ${escapeHtml(eq.configuration || "—")} · ${escapeHtml(eq.machineType || "—")}</p>
             ${missing.length ? `<p class="warn"><strong>Faltan campos obligatorios:</strong> ${escapeHtml(missing.join(", "))}</p>` : ""}
+            ${eqManuals.length ? `<p><strong>Manuales / fichas localizadas:</strong><br>${eqManuals.map(m => `<a href="${escapeHtml(m.url)}" target="_blank">${escapeHtml(m.title || m.url)}</a>`).join("<br>")}</p>` : ""}
             ${eqNotes.length ? `<p><strong>Observaciones:</strong><br>${eqNotes.map(escapeHtml).join("<br>")}</p>` : ""}
             ${photoNames.length ? `<div class="thumbs">${photoNames.map(pn => `<figure><img src="${escapeHtml(pn)}" alt=""><figcaption>${escapeHtml(pn.replace("fotos/", ""))}</figcaption></figure>`).join("")}</div>` : "<p><em>Sin fotografías</em></p>"}
           </section>
@@ -1255,8 +1798,8 @@
       });
 
       const reportHtml = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Informe auxiliar - ${escapeHtml(visit.company)}</title>
-<style>body{font:14px/1.45 system-ui,sans-serif;max-width:960px;margin:20px auto;padding:0 14px;color:#172633}h1{color:#173b57;border-bottom:2px solid #173b57;padding-bottom:8px}.card{border:1px solid #d5e0e7;border-radius:10px;padding:12px 14px;margin:12px 0;page-break-inside:avoid}.warn{color:#b45309;background:#fef3c7;padding:6px 8px;border-radius:6px}.thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}figure{margin:0;width:210px}figure img{width:100%;height:150px;object-fit:cover;border-radius:6px;border:1px solid #cbd7e0}figcaption{font-size:11px;color:#5c707e;word-break:break-all}</style></head>
-<body><h1>Informe auxiliar de visita · PRL Scan v1.0.1</h1>
+<style>body{font:14px/1.45 system-ui,sans-serif;max-width:960px;margin:20px auto;padding:0 14px;color:#172633}h1{color:#173b57;border-bottom:2px solid #173b57;padding-bottom:8px}.card{border:1px solid #d5e0e7;border-radius:10px;padding:12px 14px;margin:12px 0;page-break-inside:avoid}.warn{color:#b45309;background:#fef3c7;padding:6px 8px;border-radius:6px}.thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}figure{margin:0;width:210px}figure img{width:100%;height:150px;object-fit:cover;border-radius:6px;border:1px solid #cbd7e0}figcaption{font-size:11px;color:#5c707e;word-break:break-all}a{color:#176b9b}</style></head>
+<body><h1>Informe auxiliar de visita · PRL Scan v2.0</h1>
 <p><strong>Empresa:</strong> ${escapeHtml(visit.company)} · <strong>Centro:</strong> ${escapeHtml(visit.center)} · <strong>Fecha:</strong> ${escapeHtml(visit.date)}</p>
 ${visit.notes ? `<p><strong>Notas de visita:</strong> ${escapeHtml(visit.notes)}</p>` : ""}
 ${htmlCards.join("")}
@@ -1268,13 +1811,13 @@ ${htmlCards.join("")}
       const zipBlob = await window.PRLXlsxExporter.createZipArchive(zipFiles);
       const fname = `FOTOS_NOTAS_${sanitizeFilename(visit.company)}_${sanitizeFilename(visit.center)}_${visit.date || todayISO()}.zip`;
       triggerDownload(zipBlob, fname);
-      $("#exportStatus").textContent = `Paquete auxiliar descargado: ${fname} (${totalPhotos} fotos + resumen HTML + observaciones).`;
+      $("#exportStatus").textContent = `Paquete auxiliar descargado: ${fname} (${totalPhotos} fotos, ${totalManuals} manuales, resumen HTML y observaciones).`;
     } catch (err) {
       $("#exportStatus").textContent = "Error al crear paquete auxiliar: " + err.message;
     }
   };
 
-  // --- Copias de seguridad JSON (compatible con v0.3.1 y v1.0) ---
+  // --- Copias de seguridad JSON (nunca incluyen la clave API de Gemini) ---
   function validBackup(data) {
     return (
       data &&
@@ -1295,14 +1838,14 @@ ${htmlCards.join("")}
       const records = (await dbGetAll()).filter(r => r.type !== "template");
       const backup = {
         app: "PRL Scan",
-        backupVersion: 2,
+        backupVersion: 3,
         exportedAt: new Date().toISOString(),
         records
       };
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json;charset=utf-8" });
       triggerDownload(blob, `PRLScan_copia_${stamp}.json`);
-      $("#backupStatus").textContent = `Copia descargada correctamente (${records.length} registros).`;
+      $("#backupStatus").textContent = `Copia descargada correctamente (${records.length} registros, sin clave API).`;
     } catch (err) {
       $("#backupStatus").textContent = "No se pudo crear la copia: " + err.message;
     }
@@ -1371,6 +1914,7 @@ ${htmlCards.join("")}
     try {
       initStaticControls();
       updateOnlineBadge();
+      updateAiHeaderBadge();
       db = await openDB();
       await refreshAll();
     } catch (err) {

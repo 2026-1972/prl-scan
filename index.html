@@ -7,16 +7,19 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
-  <title>PRL Scan v1.0.1</title>
+  <title>PRL Scan v2.0</title>
 </head>
 <body>
   <header class="app-header">
     <div class="header-row">
       <div>
-        <h1>PRL Scan <span class="ver-badge">v1.0.1</span></h1>
-        <p>Inspección offline de maquinaria · Plantilla Carga Exel</p>
+        <h1>PRL Scan <span class="ver-badge">v2.0</span></h1>
+        <p>Inspección offline · IA Gemini · Plantilla Carga Exel</p>
       </div>
-      <span id="netBadge" class="net-badge online" title="Estado de conexión">Online</span>
+      <div class="header-badges">
+        <button id="btnAiSettings" type="button" class="ai-badge off" title="Configurar Google Gemini API">IA</button>
+        <span id="netBadge" class="net-badge online" title="Estado de conexión">Online</span>
+      </div>
     </div>
   </header>
 
@@ -79,7 +82,7 @@
       </form>
     </section>
 
-    <!-- EDITOR DE MÁQUINA (18 COLUMNAS + FOTOS) -->
+    <!-- EDITOR DE MÁQUINA (18 COLUMNAS + FOTOS + IA) -->
     <section class="panel editor-panel" id="editor" hidden>
       <div class="panel-head sticky-editor-head">
         <div>
@@ -94,7 +97,7 @@
         <button type="button" id="btnClearInherited" class="link-btn">Limpiar</button>
       </div>
 
-      <!-- BLOQUE 1: FOTOS (ARRIBA PARA CAPTURA RÁPIDA EN CAMPO) -->
+      <!-- BLOQUE 1: FOTOS Y LECTURA DE PLACA CON IA -->
       <div class="form-block" id="photoBlock">
         <div class="block-title">
           <h3>Fotografías del equipo</h3>
@@ -145,6 +148,39 @@
 
         <div id="photoList" class="photo-grid"></div>
         <div id="notesList" class="notes-list"></div>
+
+        <!-- BARRA IA: LEER PLACA / MÁQUINA -->
+        <div class="ai-action-box" id="aiPhotoActionBar">
+          <div class="ai-action-row">
+            <button id="btnAnalyzePhotos" type="button" class="btn-ai">Leer placa / máquina con IA</button>
+            <button id="btnOpenAiFromEditor" type="button" class="secondary small">Ajustes IA</button>
+          </div>
+          <p id="aiAnalyzeStatus" class="muted small-text" aria-live="polite">Saca foto de la placa o general y pulsa para extraer marca, modelo, serie, año, tipo y CE. Nunca sobrescribe sin tu revisión.</p>
+        </div>
+
+        <!-- TARJETA DE REVISIÓN PREVIA DE IA -->
+        <div id="aiProposalCard" class="ai-proposal-card" hidden>
+          <div class="ai-proposal-head">
+            <div>
+              <h4>Propuesta de lectura IA</h4>
+              <small id="aiProposalMeta" class="muted"></small>
+            </div>
+            <button type="button" id="btnDiscardAiProposal" class="secondary small">Descartar</button>
+          </div>
+          <p id="aiProposalSummary" class="ai-summary-text"></p>
+          <div id="aiProposalFields" class="ai-proposal-list"></div>
+          <label id="aiExtraSpecsWrap" class="ai-check-row" hidden>
+            <input type="checkbox" id="aiIncludeExtraSpecs" checked>
+            <div>
+              <strong>Añadir datos técnicos de placa a Notas internas</strong>
+              <div id="aiExtraSpecsText" class="muted small-text"></div>
+            </div>
+          </label>
+          <div class="actions">
+            <button type="button" id="btnApplyAiSelected">Aplicar seleccionados</button>
+            <button type="button" id="btnApplyAiEmptyOnly" class="secondary">Solo rellenar vacíos</button>
+          </div>
+        </div>
       </div>
 
       <!-- FORMULARIO 18 COLUMNAS EXACTAS -->
@@ -258,6 +294,38 @@
             <input type="hidden" name="manualSpanish">
             <div class="pill-group four-cols" data-target="manualSpanish" data-list="lista4"></div>
           </div>
+
+          <!-- BUSCADOR ASISTIDO DE MANUALES EN CASTELLANO -->
+          <div class="manual-box">
+            <div class="block-title">
+              <strong>Buscador de manuales en castellano</strong>
+              <span id="savedManualsChip" class="chip">0 enlaces</span>
+            </div>
+            <p class="muted small-text">Busca con Fabricante + Modelo + Nombre. Los enlaces guardados van al informe auxiliar ZIP (sin tocar <code>Carga Exel</code>).</p>
+            <div class="actions">
+              <button type="button" id="btnSearchManualAi" class="btn-ai small">Buscar PDF con Gemini IA</button>
+              <button type="button" id="btnGoogleManualPdf" class="secondary small">Google (PDF castellano)</button>
+              <button type="button" id="btnGoogleSpecSheet" class="secondary small">Google (Ficha técnica)</button>
+              <button type="button" id="btnToggleAddManual" class="secondary small">+ Pegar enlace</button>
+            </div>
+            <div id="manualSearchStatus" class="muted small-text" aria-live="polite"></div>
+
+            <div id="manualAddBox" class="sub-card" hidden>
+              <label>Título del manual / documento
+                <input id="manualTitleInput" placeholder="Ej. Manual de instrucciones Linde E16C">
+              </label>
+              <label>URL (enlace web o PDF)
+                <input id="manualUrlInput" type="url" placeholder="https://...">
+              </label>
+              <div class="actions">
+                <button type="button" id="btnSaveManualUrl" class="small">Guardar enlace</button>
+                <button type="button" id="btnCancelManualUrl" class="secondary small">Cancelar</button>
+              </div>
+            </div>
+
+            <div id="manualSearchResults" class="manual-results" hidden></div>
+            <div id="savedManualsList" class="saved-manuals"></div>
+          </div>
         </div>
 
         <!-- BLOQUE 5: MANTENIMIENTO (Q-R, HEREDABLES) -->
@@ -293,7 +361,7 @@
               <option value="Completada">Completada</option>
             </select>
           </label>
-          <label>Observaciones técnicas / enlaces a manuales
+          <label>Observaciones técnicas / datos de placa
             <textarea name="extraNotes" rows="3" placeholder="Potencia, tensión, deficiencias observadas, solicitud de documentación..."></textarea>
           </label>
         </div>
@@ -314,6 +382,16 @@
         <h2 id="recordsHeading">2. Máquinas registradas</h2>
         <span id="recordsCounter" class="chip">0</span>
       </div>
+
+      <!-- ANÁLISIS IA EN BLOQUE PARA VISITAS OFFLINE -->
+      <div id="batchAiBar" class="batch-ai-bar" hidden>
+        <div class="batch-ai-row">
+          <button id="btnBatchAnalyze" type="button" class="btn-ai small">Analizar pendientes con IA</button>
+          <button id="btnStopBatchAi" type="button" class="danger-ghost small" hidden>Detener</button>
+        </div>
+        <p id="batchAiStatus" class="muted small-text" aria-live="polite"></p>
+      </div>
+
       <div class="filter-row">
         <input id="searchInput" type="search" placeholder="Buscar por nombre, serie, puesto o departamento...">
       </div>
@@ -323,7 +401,7 @@
     <!-- EXPORTACIÓN DE LA VISITA ACTIVA -->
     <section class="panel" id="exportPanel">
       <h2>3. Cerrar visita y exportar</h2>
-      <p class="muted small-text">Genera el archivo <strong>.xlsx</strong> exacto sobre tu molde (<code>Carga Exel</code> + hoja oculta <code>Hoja1</code> + todos los desplegables intactos) y aparte un <strong>.zip</strong> con las fotos etiquetadas y observaciones.</p>
+      <p class="muted small-text">Genera el archivo <strong>.xlsx</strong> exacto sobre tu molde (<code>Carga Exel</code> + hoja oculta <code>Hoja1</code> + todos los desplegables intactos) y aparte un <strong>.zip</strong> con las fotos etiquetadas, enlaces a manuales y observaciones.</p>
 
       <div class="actions export-buttons">
         <button id="btnExportExcel" type="button" class="btn-excel">Exportar Excel (Carga Exel)</button>
@@ -355,8 +433,8 @@
     <!-- COPIAS DE SEGURIDAD JSON -->
     <section class="panel" id="backupPanel">
       <details>
-        <summary class="panel-summary"><strong>Copias de seguridad (JSON)</strong> · Compatible con v0.3.1 y v1.0</summary>
-        <p class="muted small-text">Guarda una copia íntegra de visitas, equipos, fotografías y observaciones almacenados en este navegador.</p>
+        <summary class="panel-summary"><strong>Copias de seguridad (JSON)</strong> · Compatible con v0.3.1, v1.0 y v2.0</summary>
+        <p class="muted small-text">Guarda una copia íntegra de visitas, equipos, fotografías, manuales y observaciones almacenados en este navegador. Tu clave API de Gemini <strong>nunca</strong> se incluye en el archivo de copia.</p>
         <div class="actions">
           <button id="exportBackup" type="button" class="small">Descargar copia JSON</button>
           <button id="importBackupButton" type="button" class="secondary small">Importar copia JSON</button>
@@ -367,6 +445,45 @@
     </section>
   </main>
 
+  <!-- MODAL AJUSTES DE IA (GOOGLE GEMINI API) -->
+  <div id="aiSettingsModal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
+      <div class="panel-head">
+        <h2 id="aiModalTitle">Ajustes de IA (Google Gemini)</h2>
+        <button type="button" id="btnCloseAiModal" class="secondary small">Cerrar</button>
+      </div>
+      <p class="muted small-text">La clave API se guarda <strong>únicamente en la memoria local de este navegador</strong>. Nunca se sube a GitHub ni se incluye en las copias JSON.</p>
+
+      <label>Clave API de Gemini (empieza por <code>AIza...</code>)
+        <div class="key-input-row">
+          <input id="aiApiKeyInput" type="password" placeholder="Pega aquí tu clave API de Google AI Studio" autocomplete="off" spellcheck="false">
+          <button type="button" id="btnToggleKeyVis" class="secondary small">Ver</button>
+        </div>
+      </label>
+
+      <label>Modelo Gemini (se autodetecta al probar la clave)
+        <select id="aiModelSelect">
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen (recomendado)</option>
+          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+          <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+        </select>
+      </label>
+
+      <div class="actions">
+        <button type="button" id="btnSaveTestAi" class="btn-ai">Guardar y probar conexión</button>
+        <button type="button" id="btnClearAiKey" class="danger-ghost small">Borrar clave</button>
+      </div>
+      <p id="aiSettingsStatus" class="ai-status-box muted small-text" aria-live="polite">Sin clave guardada. La app funciona 100 % offline sin clave; añádela solo para leer placas y buscar manuales con IA.</p>
+
+      <div class="modal-tip">
+        <strong>¿Cómo conseguir tu clave gratis en 1 minuto?</strong>
+        <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Abrir Google AI Studio (API Keys) ↗</a>
+        <small>Inicia sesión con tu cuenta de Google, pulsa <em>Create API key</em>, cópiala y pégala arriba.</small>
+      </div>
+    </div>
+  </div>
+
   <!-- VISOR DE FOTO A PANTALLA COMPLETA -->
   <div id="lightbox" class="lightbox" hidden>
     <button type="button" id="lightboxClose" class="lightbox-close" aria-label="Cerrar">×</button>
@@ -374,9 +491,10 @@
     <p id="lightboxCaption"></p>
   </div>
 
-  <footer>PRL Scan v1.0.1 · Todos los datos se guardan localmente en tu navegador (100 % offline). Haz copias JSON periódicas.</footer>
+  <footer>PRL Scan v2.0 · Datos guardados localmente en tu navegador (100 % offline). IA opcional mediante Google Gemini API.</footer>
 
   <script src="xlsx-exporter.js"></script>
+  <script src="gemini-ai.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
