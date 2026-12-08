@@ -1,4 +1,4 @@
-const CACHE = "prlscan-v200";
+const CACHE = "prlscan-v201";
 const ASSETS = [
   "./",
   "./index.html",
@@ -7,7 +7,8 @@ const ASSETS = [
   "./xlsx-exporter.js",
   "./gemini-ai.js",
   "./manifest.webmanifest",
-  "./icon.svg",
+  "./icon-192.png",
+  "./icon-512.png",
   "./TD_EXCEL_MAQUINARIA.xlsx"
 ];
 
