@@ -1,73 +1,1380 @@
-const DB_NAME="prlscan_local_v1", STORE="records";
-let db, currentEquipment=null, pendingPhoto=null;
-const $=s=>document.querySelector(s);
-function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains(STORE))d.createObjectStore(STORE,{keyPath:"id"});};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-function all(){return new Promise((res,rej)=>{const r=db.transaction(STORE).objectStore(STORE).getAll();r.onsuccess=()=>res(r.result||[]);r.onerror=()=>rej(r.error);});}
-function put(x){return new Promise((res,rej)=>{const r=db.transaction(STORE,"readwrite").objectStore(STORE).put(x);r.onsuccess=()=>res();r.onerror=()=>rej(r.error);});}
-function del(id){return new Promise((res,rej)=>{const r=db.transaction(STORE,"readwrite").objectStore(STORE).delete(id);r.onsuccess=()=>res();r.onerror=()=>rej(r.error);});}
-const uid=()=>crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random();
-async function render(){const data=await all();$("#status").textContent=`${data.filter(x=>x.type==="company").length} empresas · ${data.filter(x=>x.type==="center").length} centros · ${data.filter(x=>x.type==="department").length} departamentos · ${data.filter(x=>x.type==="equipment").length} equipos`;const host=$("#records");host.innerHTML="";data.forEach(x=>{const d=document.createElement("div");d.className="record";if(x.type==="equipment"){d.innerHTML=`<h3></h3><p></p><button>Editar ficha y fotos</button><button class="secondary">Eliminar</button>`;d.querySelector("h3").textContent=x.name||"Equipo";d.querySelector("p").textContent=[x.company,x.center,x.department,x.machineType,x.configuration,x.status].filter(Boolean).join(" · ");d.querySelectorAll("button")[0].onclick=()=>edit(x);d.querySelectorAll("button")[1].onclick=async()=>{if(confirm("¿Eliminar esta ficha y sus fotografías?")){await del(x.id);if(currentEquipment?.id===x.id)closeEditor();render();}};}else{d.innerHTML="<p></p>";d.firstChild.textContent=`${x.type}: ${x.name}`;}host.append(d);});}
-async function quick(type,label){const name=prompt(`Nombre de ${label}:`);if(!name?.trim())return;await put({id:uid(),type,name:name.trim()});render();}
-function edit(x){currentEquipment=x;const f=$("#equipmentForm");f.reset();for(const [k,v] of Object.entries(x))if(f.elements[k])f.elements[k].value=v??"";if(!f.elements.status.value)f.elements.status.value="Borrador";$("#editor").hidden=false;$("#photoPanel").hidden=false;$("#editorTitle").textContent="Editar ficha: "+(x.name||"Equipo");renderPhotos();$("#editor").scrollIntoView({behavior:"smooth"});}
-function closeEditor(){currentEquipment=null;$("#editor").hidden=true;$("#photoPanel").hidden=true;$("#equipmentForm").reset();}
-$("#equipmentForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const old=currentEquipment||{};const x={...old,id:f.get("id")||old.id||uid(),type:"equipment",name:f.get("name"),company:f.get("company"),center:f.get("center"),department:f.get("department"),machineType:f.get("machineType"),configuration:f.get("configuration"),manufacturer:f.get("manufacturer"),model:f.get("model"),serial:f.get("serial"),year:f.get("year"),status:f.get("status"),photos:old.photos||[]};await put(x);currentEquipment=x;$("#equipmentForm").elements.id.value=x.id;$("#editorTitle").textContent="Editar ficha: "+x.name;render();alert("Ficha guardada.");};
-$("#cancelEdit").onclick=closeEditor;
-$("#newCompany").onclick=()=>quick("company","empresa");
-$("#newCenter").onclick=()=>quick("center","centro");
-$("#newDept").onclick=()=>quick("department","departamento");
-$("#newEquipment").onclick=async()=>{const data=await all();const companies=data.filter(x=>x.type==="company");const company=prompt("Empresa (escribe el nombre):",companies[0]?.name||"");if(!company)return;const x={id:uid(),type:"equipment",company,name:"Nuevo equipo",configuration:"Simple",status:"Borrador",photos:[]};await put(x);edit(x);render();};
-$("#photoInput").onchange=e=>{const file=e.target.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{pendingPhoto={data:reader.result,kind:$("#photoKind").value,name:file.name,date:new Date().toISOString()};$("#previewImg").src=reader.result;$("#preview").hidden=false;};reader.readAsDataURL(file);};
-$("#noSavePhoto").onclick=()=>{if($("#photoKind").value==="general"||$("#photoKind").value==="placa"){pendingPhoto=null;$("#preview").hidden=true;$("#notePanel").hidden=false;$("#photoNote").value="Solicitar información a la empresa.";}else{pendingPhoto=null;$("#preview").hidden=true;$("#photoInput").value="";}};
-$("#saveNote").onclick=async()=>{if(!currentEquipment)return;currentEquipment.notes=currentEquipment.notes||[];currentEquipment.notes.push({text:$("#photoNote").value.trim()||"Solicitar información a la empresa.",date:new Date().toISOString(),kind:$("#photoKind").value});await put(currentEquipment);$("#notePanel").hidden=true;$("#photoInput").value="";alert("Observación guardada en la ficha.");};
-$("#cancelNote").onclick=()=>{$("#notePanel").hidden=true;$("#photoNote").value="Solicitar información a la empresa.";};
-$("#acceptPhoto").onclick=async()=>{if(!pendingPhoto||!currentEquipment)return;currentEquipment.photos=currentEquipment.photos||[];currentEquipment.photos.push(pendingPhoto);await put(currentEquipment);pendingPhoto=null;$("#preview").hidden=true;$("#photoInput").value="";renderPhotos();};
-$("#retakePhoto").onclick=()=>{$("#photoInput").click();};
-$("#discardPhoto").onclick=()=>{pendingPhoto=null;$("#preview").hidden=true;$("#photoInput").value="";};
-async function renderPhotos(){const host=$("#photoList");host.innerHTML="";(currentEquipment?.photos||[]).forEach((p,i)=>{const wrap=document.createElement("div");const img=document.createElement("img");img.src=p.data;img.alt=p.kind;img.title=p.kind;const b=document.createElement("button");b.className="secondary";b.textContent="Quitar";b.onclick=async()=>{if(confirm("¿Quitar esta fotografía?")){currentEquipment.photos.splice(i,1);await put(currentEquipment);renderPhotos();}};wrap.append(img);wrap.append(document.createElement("br"));const t=document.createElement("small");t.textContent=p.kind;wrap.append(t,b);host.append(wrap);});}
-if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
-(async()=>{try{db=await openDB();await render();}catch(e){$("#status").textContent="No se pudo abrir el almacenamiento local: "+e.message;}})();
+/* PRL Scan v1.0.1 — Aplicación offline de captura de maquinaria y exportación exacta a Carga Exel */
+(function () {
+  "use strict";
 
+  const DB_NAME = "prlscan_local_v1";
+  const STORE = "records";
+  const ACTIVE_VISIT_KEY = "prlscan_active_visit_id";
+  const INHERIT_PREF_KEY = "prlscan_inherit_enabled";
+  const TEMPLATE_RECORD_ID = "__custom_xlsx_template__";
+  const BUNDLED_TEMPLATE_URL = "./TD_EXCEL_MAQUINARIA.xlsx";
 
-// Copias de seguridad: exportación íntegra e importación mediante combinación por ID.
-function downloadText(filename, content){
-  const blob=new Blob([content],{type:"application/json;charset=utf-8"});
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement("a");a.href=url;a.download=filename;
-  document.body.append(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-function validBackup(data){
-  return data && data.app==="PRL Scan" && Array.isArray(data.records) &&
-    data.records.every(x=>x && typeof x==="object" && typeof x.id==="string" &&
-      ["company","center","department","section","equipment"].includes(x.type));
-}
-$("#exportBackup").onclick=async()=>{
-  try{
-    const records=await all();
-    const backup={app:"PRL Scan",backupVersion:1,exportedAt:new Date().toISOString(),records};
-    const stamp=new Date().toISOString().replace(/[:.]/g,"-");
-    downloadText(`PRLScan_copia_${stamp}.json`,JSON.stringify(backup,null,2));
-    $("#backupStatus").textContent=`Copia preparada correctamente: ${records.length} registros.`;
-  }catch(e){
-    $("#backupStatus").textContent="No se pudo crear la copia: "+e.message;
+  // Valores exactos de la pestaña oculta Hoja1 de TD_EXCEL_MAQUINARIA.xlsx
+  const LISTA_4 = [
+    { value: "SI", label: "SI" },
+    { value: "NO", label: "NO" },
+    { value: "NO PROCEDE", label: "NO PROCEDE" },
+    { value: "NO SE PUDO VER/COMPROBAR", label: "NO SE PUDO VER" }
+  ];
+
+  const LISTA_2 = [
+    { value: "SI", label: "SI" },
+    { value: "NO", label: "NO" }
+  ];
+
+  // IMPORTANTE: el 6º valor conserva el texto exacto de Hoja1!C6 (incluyendo la coma y espacio final)
+  // para que la validación de datos de Excel y la plataforma de carga masiva no devuelvan error.
+  const MACHINE_TYPES = [
+    {
+      value: "EQUIPO FIJO O PORTÁTIL (TORNO, BRAZO ROBOT, RADIAL,...)",
+      title: "Equipo fijo o portátil",
+      examples: "Torno, brazo robot, radial, taladro, sierra..."
+    },
+    {
+      value: "EQUIPO FIJO ELEVACIÓN CARGAS (MONTACARGAS, MAQUINILLO, ELEVADOR COCHE, GRÚA TORRE,...)",
+      title: "Equipo fijo elevación de cargas",
+      examples: "Montacargas, maquinillo, elevador coche, grúa torre..."
+    },
+    {
+      value: "EQUIPO FIJO ELEVACIÓN CARGAS Y PERSONAS (ASCENSOR, ANDAMIO MOTORIZADO,...)",
+      title: "Equipo fijo elevación cargas y personas",
+      examples: "Ascensor, andamio motorizado..."
+    },
+    {
+      value: "EQUIPO MÓVIL (QUE SE DESPLAZA) (VEHÍCULOS, DUMPER, MAQUINARIA AGRICOLA,...)",
+      title: "Equipo móvil (que se desplaza)",
+      examples: "Vehículos, dumper, maquinaria agrícola..."
+    },
+    {
+      value: "EQUIPO MÓVIL ELEVACIÓN DE CARGAS (PUENTE GRÚA, GRÚA AUTOCARGANTE,...)",
+      title: "Equipo móvil elevación de cargas",
+      examples: "Puente grúa, grúa autocargante..."
+    },
+    {
+      value: "EQUIPO MÓVIL ELEVACIÓN DE CARGAS CON ELEVACIÓN O TRANSPORTE DE PERSONAS (CARRETILLA ELEVADORA, ",
+      title: "Equipo móvil elevación cargas + personas",
+      examples: "Carretilla elevadora, plataforma elevadora..."
+    }
+  ];
+
+  const REQUIRED_FIELDS = [
+    { key: "department", label: "Departamento (A)" },
+    { key: "puesto", label: "Puesto (B)" },
+    { key: "configuration", label: "Simple/Compuesta (C)" },
+    { key: "machineType", label: "Tipo de máquina (D)" },
+    { key: "name", label: "Nombre (E)" },
+    { key: "serial", label: "Número de serie (H)" },
+    { key: "checklist1215", label: "Check-List 1215/97 (K)" },
+    { key: "oca", label: "Adecuada por O.C.A. (L)" },
+    { key: "ceChassis", label: "Marcado CE chasis (M)" },
+    { key: "ceDeclaration", label: "Declaración CE (N)" },
+    { key: "authRequired", label: "Autorización de uso (O)" },
+    { key: "manualSpanish", label: "Manual en castellano (P)" },
+    { key: "maintSpec", label: "Mantenimiento fabricante (Q)" },
+    { key: "maintRecord", label: "Registro mantenimientos (R)" }
+  ];
+
+  const INHERITABLE_KEYS = ["department", "puesto", "maintSpec", "maintRecord"];
+
+  let db = null;
+  let allRecords = [];
+  let activeVisitId = localStorage.getItem(ACTIVE_VISIT_KEY) || "";
+  let inheritEnabled = localStorage.getItem(INHERIT_PREF_KEY) !== "false";
+  let currentEquipment = null;
+  let pendingPhoto = null;
+  let selectedPhotoKind = "placa";
+  let lastPhotoSource = "camera";
+  let currentInheritedFlags = {};
+
+  const $ = sel => document.querySelector(sel);
+  const $$ = sel => Array.from(document.querySelectorAll(sel));
+
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "_" + Math.random().toString(36).slice(2));
+
+  function todayISO() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
   }
-};
-$("#importBackupButton").onclick=()=>$("#importBackupFile").click();
-$("#importBackupFile").onchange=async e=>{
-  const file=e.target.files?.[0];if(!file)return;
-  try{
-    const parsed=JSON.parse(await file.text());
-    if(!validBackup(parsed))throw new Error("El archivo no tiene el formato de una copia de PRL Scan válida.");
-    if(!confirm(`La copia contiene ${parsed.records.length} registros. Se añadirán los nuevos y se actualizarán los que tengan el mismo identificador. Los demás datos locales se conservarán. ¿Continuar?`))return;
-    const tx=db.transaction(STORE,"readwrite");
-    const store=tx.objectStore(STORE);
-    for(const record of parsed.records)store.put(record);
-    await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error("Importación cancelada"));});
-    await render();
-    $("#backupStatus").textContent=`Importación completada: ${parsed.records.length} registros procesados. Los datos locales que no estaban en la copia se han conservado.`;
-  }catch(err){
-    $("#backupStatus").textContent="No se pudo importar la copia: "+err.message;
-  }finally{
-    e.target.value="";
+
+  function sanitizeFilename(str) {
+    return String(str || "sin_nombre")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 40) || "sin_nombre";
   }
-};
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1048576) return (bytes / 1024).toFixed(0) + " KB";
+    return (bytes / 1048576).toFixed(2) + " MB";
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // --- IndexedDB ---
+  function openDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains(STORE)) {
+          d.createObjectStore(STORE, { keyPath: "id" });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function dbGetAll() {
+    return new Promise((res, rej) => {
+      const req = db.transaction(STORE).objectStore(STORE).getAll();
+      req.onsuccess = () => res(req.result || []);
+      req.onerror = () => rej(req.error);
+    });
+  }
+
+  function dbGet(id) {
+    return new Promise((res, rej) => {
+      const req = db.transaction(STORE).objectStore(STORE).get(id);
+      req.onsuccess = () => res(req.result || null);
+      req.onerror = () => rej(req.error);
+    });
+  }
+
+  function dbPut(obj) {
+    return new Promise((res, rej) => {
+      const req = db.transaction(STORE, "readwrite").objectStore(STORE).put(obj);
+      req.onsuccess = () => res();
+      req.onerror = () => rej(req.error);
+    });
+  }
+
+  function dbDelete(id) {
+    return new Promise((res, rej) => {
+      const req = db.transaction(STORE, "readwrite").objectStore(STORE).delete(id);
+      req.onsuccess = () => res();
+      req.onerror = () => rej(req.error);
+    });
+  }
+
+  // Normaliza registros heredados de v0.3.1 sin perder datos
+  function normalizeEquipment(raw) {
+    const eq = { ...raw };
+    if (eq.configuration) {
+      const up = String(eq.configuration).trim().toUpperCase();
+      if (["SIMPLE", "COMPUESTA", "NO CHECKLIST"].includes(up)) eq.configuration = up;
+    }
+    if (!eq.yearFab && eq.year) eq.yearFab = eq.year;
+    if (!Array.isArray(eq.photos)) eq.photos = [];
+    if (!Array.isArray(eq.notes)) eq.notes = [];
+    return eq;
+  }
+
+  function getMissingRequired(eq) {
+    return REQUIRED_FIELDS.filter(f => {
+      const v = eq[f.key];
+      return v === undefined || v === null || String(v).trim() === "";
+    });
+  }
+
+  function getVisits() {
+    return allRecords
+      .filter(r => r.type === "visit")
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
+
+  function getActiveVisit() {
+    const visits = getVisits();
+    if (!visits.length) return null;
+    let found = visits.find(v => v.id === activeVisitId);
+    if (!found) {
+      found = visits[0];
+      activeVisitId = found.id;
+      localStorage.setItem(ACTIVE_VISIT_KEY, activeVisitId);
+    }
+    return found;
+  }
+
+  function getVisitEquipments(visitId) {
+    return allRecords
+      .filter(r => r.type === "equipment" && r.visitId === visitId)
+      .map(normalizeEquipment)
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  }
+
+  function getLegacyEquipments() {
+    const visitIds = new Set(getVisits().map(v => v.id));
+    return allRecords
+      .filter(r => r.type === "equipment" && (!r.visitId || !visitIds.has(r.visitId)))
+      .map(normalizeEquipment);
+  }
+
+  // --- Inicialización de controles dinámicos (pills y tarjetas de Tipo de máquina) ---
+  function initStaticControls() {
+    // Rellenar grupos Lista 4 y Lista 2
+    $$(".pill-group[data-list]").forEach(group => {
+      const list = group.dataset.list === "lista4" ? LISTA_4 : LISTA_2;
+      group.innerHTML = "";
+      list.forEach(opt => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pill";
+        btn.dataset.value = opt.value;
+        btn.textContent = opt.label;
+        if (opt.value !== opt.label) btn.title = opt.value;
+        group.appendChild(btn);
+      });
+    });
+
+    // Rellenar tarjetas de Tipo de máquina (D)
+    const typeHost = $("#machineTypeCards");
+    typeHost.innerHTML = "";
+    MACHINE_TYPES.forEach(item => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "type-card";
+      btn.dataset.value = item.value;
+      btn.innerHTML = `<strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.examples)}</small>`;
+      btn.addEventListener("click", () => {
+        setFieldValue("machineType", item.value, false);
+        updateCompletenessUI();
+      });
+      typeHost.appendChild(btn);
+    });
+
+    // Eventos de los grupos de pills del formulario
+    $$(".pill-group[data-target]").forEach(group => {
+      const target = group.dataset.target;
+      group.addEventListener("click", e => {
+        const btn = e.target.closest(".pill");
+        if (!btn) return;
+        const val = btn.dataset.value;
+        setFieldValue(target, val, false);
+        clearInheritedBadge(target);
+        updateCompletenessUI();
+      });
+    });
+
+    // Pills de tipo de foto
+    $("#photoKindPills").addEventListener("click", e => {
+      const btn = e.target.closest(".pill");
+      if (!btn) return;
+      selectedPhotoKind = btn.dataset.value;
+      $$("#photoKindPills .pill").forEach(p => p.classList.toggle("active", p === btn));
+    });
+
+    // Detectar cambios manuales en inputs para actualizar progreso y quitar etiqueta "Heredado"
+    const form = $("#equipmentForm");
+    form.addEventListener("input", e => {
+      const name = e.target.name;
+      if (name) clearInheritedBadge(name);
+      updateCompletenessUI();
+    });
+
+    $("#inheritToggle").checked = inheritEnabled;
+    $("#inheritToggle").addEventListener("change", e => {
+      inheritEnabled = e.target.checked;
+      localStorage.setItem(INHERIT_PREF_KEY, String(inheritEnabled));
+    });
+  }
+
+  function setFieldValue(name, value, isInherited) {
+    const form = $("#equipmentForm");
+    const input = form.elements[name];
+    if (input) input.value = value ?? "";
+
+    // Sincronizar pills si aplica
+    const group = form.querySelector(`.pill-group[data-target="${name}"]`);
+    if (group) {
+      group.querySelectorAll(".pill").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.value === value);
+      });
+    }
+
+    // Sincronizar tarjetas de Tipo de máquina
+    if (name === "machineType") {
+      $$("#machineTypeCards .type-card").forEach(card => {
+        card.classList.toggle("active", card.dataset.value === value);
+      });
+    }
+
+    if (INHERITABLE_KEYS.includes(name)) {
+      currentInheritedFlags[name] = Boolean(isInherited && value);
+      const tag = form.querySelector(`.inh-tag[data-inh="${name}"]`);
+      if (tag) tag.hidden = !currentInheritedFlags[name];
+      updateInheritedBanner();
+    }
+  }
+
+  function clearInheritedBadge(name) {
+    if (!INHERITABLE_KEYS.includes(name)) return;
+    currentInheritedFlags[name] = false;
+    const tag = $("#equipmentForm").querySelector(`.inh-tag[data-inh="${name}"]`);
+    if (tag) tag.hidden = true;
+    updateInheritedBanner();
+  }
+
+  function updateInheritedBanner() {
+    const anyInherited = Object.values(currentInheritedFlags).some(Boolean);
+    $("#inheritedBanner").hidden = !anyInherited;
+  }
+
+  function readFormEquipment() {
+    const f = $("#equipmentForm");
+    const old = currentEquipment || {};
+    const visit = getActiveVisit();
+    return {
+      ...old,
+      id: f.elements.id.value || old.id || uid(),
+      type: "equipment",
+      visitId: old.visitId || (visit ? visit.id : ""),
+      company: old.company || (visit ? visit.company : ""),
+      center: old.center || (visit ? visit.center : ""),
+      visitDate: old.visitDate || (visit ? visit.date : todayISO()),
+      department: f.elements.department.value.trim(),
+      puesto: f.elements.puesto.value.trim(),
+      configuration: f.elements.configuration.value,
+      // NO hacer .trim() a machineType para respetar el espacio final literal de Hoja1!C6
+      machineType: f.elements.machineType.value,
+      name: f.elements.name.value.trim(),
+      manufacturer: f.elements.manufacturer.value.trim(),
+      model: f.elements.model.value.trim(),
+      serial: f.elements.serial.value.trim(),
+      yearFab: f.elements.yearFab.value.trim(),
+      yearBuy: f.elements.yearBuy.value.trim(),
+      checklist1215: f.elements.checklist1215.value,
+      oca: f.elements.oca.value,
+      ceChassis: f.elements.ceChassis.value,
+      ceDeclaration: f.elements.ceDeclaration.value,
+      authRequired: f.elements.authRequired.value,
+      manualSpanish: f.elements.manualSpanish.value,
+      maintSpec: f.elements.maintSpec.value,
+      maintRecord: f.elements.maintRecord.value,
+      status: f.elements.status.value || "Borrador",
+      extraNotes: f.elements.extraNotes.value.trim(),
+      photos: old.photos || [],
+      notes: old.notes || [],
+      createdAt: old.createdAt || Date.now(),
+      updatedAt: Date.now()
+    };
+  }
+
+  function updateCompletenessUI() {
+    const eq = readFormEquipment();
+    const missing = getMissingRequired(eq);
+    const done = REQUIRED_FIELDS.length - missing.length;
+    const badge = $("#completenessBar");
+    if (missing.length === 0) {
+      badge.textContent = `${done}/${REQUIRED_FIELDS.length} obligatorios completados`;
+      badge.className = "completeness-badge complete";
+    } else {
+      badge.textContent = `${done}/${REQUIRED_FIELDS.length} obligatorios · Faltan ${missing.length}`;
+      badge.className = "completeness-badge";
+    }
+  }
+
+  // --- Render principal ---
+  async function refreshAll() {
+    allRecords = await dbGetAll();
+    renderVisits();
+    renderRecords();
+    renderLegacyRecords();
+    renderTemplateStatus();
+  }
+
+  function renderVisits() {
+    const visits = getVisits();
+    const hasVisits = visits.length > 0;
+    $("#visitEmpty").hidden = hasVisits;
+    $("#visitControls").hidden = !hasVisits;
+    $("#exportPanel").hidden = !hasVisits;
+
+    if (!hasVisits) return;
+
+    const active = getActiveVisit();
+    const sel = $("#visitSelect");
+    sel.innerHTML = "";
+    visits.forEach(v => {
+      const opt = document.createElement("option");
+      opt.value = v.id;
+      const eqCount = allRecords.filter(r => r.type === "equipment" && r.visitId === v.id).length;
+      opt.textContent = `${v.company} · ${v.center} (${v.date}) [${eqCount}]`;
+      sel.appendChild(opt);
+    });
+    sel.value = active.id;
+
+    const eqs = getVisitEquipments(active.id);
+    const completeCount = eqs.filter(e => getMissingRequired(e).length === 0).length;
+    const totalPhotos = eqs.reduce((acc, e) => acc + (e.photos?.length || 0), 0);
+
+    $("#visitSummary").innerHTML = `
+      <span><strong>Empresa:</strong> ${escapeHtml(active.company)}</span>
+      <span><strong>Centro:</strong> ${escapeHtml(active.center)}</span>
+      <span><strong>Fecha:</strong> ${escapeHtml(active.date)}</span>
+      <span><strong>Equipos:</strong> ${eqs.length} (${completeCount} completos) · ${totalPhotos} fotos</span>
+      ${active.notes ? `<span><strong>Notas:</strong> ${escapeHtml(active.notes)}</span>` : ""}
+    `;
+
+    // Sugerencias de Departamento y Puesto de esta visita
+    const depts = [...new Set(eqs.map(e => e.department).filter(Boolean))];
+    const puestos = [...new Set(eqs.map(e => e.puesto).filter(Boolean))];
+    $("#deptSuggestions").innerHTML = depts.map(d => `<option value="${escapeHtml(d)}"></option>`).join("");
+    $("#puestoSuggestions").innerHTML = puestos.map(p => `<option value="${escapeHtml(p)}"></option>`).join("");
+  }
+
+  function renderRecords() {
+    const active = getActiveVisit();
+    const host = $("#records");
+    const query = ($("#searchInput").value || "").trim().toLowerCase();
+
+    if (!active) {
+      $("#recordsHeading").textContent = "2. Máquinas registradas";
+      $("#recordsCounter").textContent = "0";
+      host.innerHTML = `<p class="muted small-text">Crea una visita arriba para comenzar a registrar equipos.</p>`;
+      return;
+    }
+
+    const eqs = getVisitEquipments(active.id);
+    $("#recordsHeading").textContent = `2. Máquinas de ${active.company}`;
+    $("#recordsCounter").textContent = String(eqs.length);
+
+    const filtered = query
+      ? eqs.filter(e => [e.name, e.serial, e.department, e.puesto, e.manufacturer, e.model].join(" ").toLowerCase().includes(query))
+      : eqs;
+
+    host.innerHTML = "";
+    if (!filtered.length) {
+      host.innerHTML = eqs.length
+        ? `<p class="muted small-text">No hay máquinas que coincidan con "${escapeHtml(query)}".</p>`
+        : `<p class="muted small-text">Todavía no has añadido máquinas en esta visita. Pulsa <strong>+ Nueva máquina</strong>.</p>`;
+      return;
+    }
+
+    filtered.forEach((eq, idx) => {
+      const missing = getMissingRequired(eq);
+      const card = document.createElement("div");
+      card.className = "record";
+      const photoCount = eq.photos?.length || 0;
+      const noteCount = (eq.notes?.length || 0) + (eq.extraNotes ? 1 : 0);
+
+      card.innerHTML = `
+        <div class="record-top">
+          <h3>${idx + 1}. ${escapeHtml(eq.name || "Máquina sin nombre")}</h3>
+          <span class="chip ${missing.length === 0 ? "ok" : "warn"}">
+            ${missing.length === 0 ? "Completa" : `Faltan ${missing.length}`}
+          </span>
+        </div>
+        <p>${escapeHtml([eq.department, eq.puesto, eq.manufacturer, eq.model].filter(Boolean).join(" · ") || "Sin datos de ubicación")}</p>
+        <div class="record-meta">
+          ${eq.serial ? `<span class="chip">S/N: ${escapeHtml(eq.serial)}</span>` : `<span class="chip warn">Sin nº serie</span>`}
+          ${eq.configuration ? `<span class="chip">${escapeHtml(eq.configuration)}</span>` : ""}
+          <span class="chip">${photoCount} foto${photoCount === 1 ? "" : "s"}</span>
+          ${noteCount ? `<span class="chip">${noteCount} nota${noteCount === 1 ? "" : "s"}</span>` : ""}
+        </div>
+        <div class="record-actions">
+          <button type="button" class="small" data-act="edit">Editar ficha y fotos</button>
+          <button type="button" class="secondary small" data-act="duplicate">Duplicar</button>
+          <button type="button" class="danger-ghost small" data-act="delete">Eliminar</button>
+        </div>
+      `;
+
+      card.querySelector('[data-act="edit"]').onclick = () => openEditor(eq, false);
+      card.querySelector('[data-act="duplicate"]').onclick = () => duplicateEquipment(eq);
+      card.querySelector('[data-act="delete"]').onclick = async () => {
+        if (confirm(`¿Eliminar "${eq.name || "esta máquina"}" y sus fotografías?`)) {
+          await dbDelete(eq.id);
+          if (currentEquipment?.id === eq.id) closeEditor();
+          await refreshAll();
+        }
+      };
+      host.appendChild(card);
+    });
+  }
+
+  function renderLegacyRecords() {
+    const legacy = getLegacyEquipments();
+    const panel = $("#legacyPanel");
+    panel.hidden = legacy.length === 0;
+    if (!legacy.length) return;
+
+    $("#legacyCount").textContent = String(legacy.length);
+    const host = $("#legacyRecords");
+    host.innerHTML = "";
+    const active = getActiveVisit();
+
+    legacy.forEach(eq => {
+      const div = document.createElement("div");
+      div.className = "record";
+      div.innerHTML = `
+        <h3>${escapeHtml(eq.name || "Equipo")}</h3>
+        <p>${escapeHtml([eq.company, eq.center, eq.department, eq.serial].filter(Boolean).join(" · "))}</p>
+        <div class="record-actions">
+          ${active ? `<button type="button" class="small" data-act="assign">Mover a "${escapeHtml(active.company)}"</button>` : ""}
+          <button type="button" class="secondary small" data-act="edit">Editar</button>
+          <button type="button" class="danger-ghost small" data-act="delete">Eliminar</button>
+        </div>
+      `;
+      const assignBtn = div.querySelector('[data-act="assign"]');
+      if (assignBtn) {
+        assignBtn.onclick = async () => {
+          eq.visitId = active.id;
+          eq.company = active.company;
+          eq.center = active.center;
+          eq.visitDate = active.date;
+          await dbPut(eq);
+          await refreshAll();
+        };
+      }
+      div.querySelector('[data-act="edit"]').onclick = () => openEditor(eq, false);
+      div.querySelector('[data-act="delete"]').onclick = async () => {
+        if (confirm("¿Eliminar este equipo anterior?")) {
+          await dbDelete(eq.id);
+          await refreshAll();
+        }
+      };
+      host.appendChild(div);
+    });
+  }
+
+  async function renderTemplateStatus() {
+    const custom = await dbGet(TEMPLATE_RECORD_ID);
+    const label = $("#templateStateLabel");
+    const resetBtn = $("#btnResetTemplate");
+    if (custom && custom.dataBase64) {
+      label.textContent = `${custom.fileName || "TD_EXCEL_MAQUINARIA.xlsx"} (personalizado)`;
+      resetBtn.hidden = false;
+    } else {
+      label.textContent = "TD_EXCEL_MAQUINARIA.xlsx (integrado)";
+      resetBtn.hidden = true;
+    }
+  }
+
+  // --- Gestión de Visitas ---
+  function openVisitForm(visit) {
+    const f = $("#visitForm");
+    f.reset();
+    f.elements.id.value = visit?.id || "";
+    f.elements.company.value = visit?.company || "";
+    f.elements.center.value = visit?.center || "";
+    f.elements.date.value = visit?.date || todayISO();
+    f.elements.notes.value = visit?.notes || "";
+    $("#visitFormTitle").textContent = visit ? "Editar visita" : "Nueva visita";
+    f.hidden = false;
+    f.elements.company.focus();
+  }
+
+  $("#btnNewVisit").onclick = () => openVisitForm(null);
+  $("#btnCreateFirstVisit").onclick = () => openVisitForm(null);
+  $("#btnEditVisit").onclick = () => {
+    const v = getActiveVisit();
+    if (v) openVisitForm(v);
+  };
+  $("#btnCancelVisit").onclick = () => {
+    $("#visitForm").hidden = true;
+  };
+
+  $("#visitForm").onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target;
+    const company = f.elements.company.value.trim();
+    const center = f.elements.center.value.trim();
+    const date = f.elements.date.value || todayISO();
+    if (!company || !center) return;
+
+    const existingId = f.elements.id.value;
+    const existing = existingId ? allRecords.find(r => r.id === existingId) : null;
+    const visit = {
+      ...(existing || {}),
+      id: existingId || uid(),
+      type: "visit",
+      company,
+      center,
+      date,
+      notes: f.elements.notes.value.trim(),
+      createdAt: existing?.createdAt || Date.now(),
+      updatedAt: Date.now()
+    };
+
+    await dbPut(visit);
+    activeVisitId = visit.id;
+    localStorage.setItem(ACTIVE_VISIT_KEY, activeVisitId);
+    f.hidden = true;
+    await refreshAll();
+  };
+
+  $("#visitSelect").onchange = e => {
+    activeVisitId = e.target.value;
+    localStorage.setItem(ACTIVE_VISIT_KEY, activeVisitId);
+    closeEditor();
+    renderVisits();
+    renderRecords();
+    renderLegacyRecords();
+  };
+
+  $("#btnDeleteVisit").onclick = async () => {
+    const v = getActiveVisit();
+    if (!v) return;
+    const eqs = getVisitEquipments(v.id);
+    const msg = eqs.length
+      ? `¿Eliminar la visita "${v.company} · ${v.center}" y sus ${eqs.length} máquina(s) registradas?`
+      : `¿Eliminar la visita "${v.company} · ${v.center}"?`;
+    if (!confirm(msg)) return;
+    for (const eq of eqs) await dbDelete(eq.id);
+    await dbDelete(v.id);
+    activeVisitId = "";
+    localStorage.removeItem(ACTIVE_VISIT_KEY);
+    closeEditor();
+    await refreshAll();
+  };
+
+  // --- Editor de Máquina y Herencia de Campos Repetitivos ---
+  function getLastInheritedDefaults(visitId) {
+    if (!inheritEnabled || !visitId) return {};
+    const visit = allRecords.find(r => r.id === visitId);
+    if (visit && visit.lastDefaults) {
+      return { ...visit.lastDefaults };
+    }
+    const eqs = getVisitEquipments(visitId);
+    if (!eqs.length) return {};
+    const last = eqs[eqs.length - 1];
+    return {
+      department: last.department || "",
+      puesto: last.puesto || "",
+      maintSpec: last.maintSpec || "",
+      maintRecord: last.maintRecord || ""
+    };
+  }
+
+  function startNewMachine() {
+    const visit = getActiveVisit();
+    if (!visit) {
+      openVisitForm(null);
+      return;
+    }
+    const defaults = getLastInheritedDefaults(visit.id);
+    const fresh = {
+      id: uid(),
+      type: "equipment",
+      visitId: visit.id,
+      company: visit.company,
+      center: visit.center,
+      visitDate: visit.date,
+      department: defaults.department || "",
+      puesto: defaults.puesto || "",
+      configuration: "",
+      machineType: "",
+      name: "",
+      manufacturer: "",
+      model: "",
+      serial: "",
+      yearFab: "",
+      yearBuy: "",
+      checklist1215: "",
+      oca: "",
+      ceChassis: "",
+      ceDeclaration: "",
+      authRequired: "",
+      manualSpanish: "",
+      maintSpec: defaults.maintSpec || "",
+      maintRecord: defaults.maintRecord || "",
+      status: "Borrador",
+      extraNotes: "",
+      photos: [],
+      notes: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+    openEditor(fresh, true);
+  }
+
+  function duplicateEquipment(source) {
+    const copy = normalizeEquipment(source);
+    copy.id = uid();
+    copy.name = (copy.name || "Equipo") + " (copia)";
+    copy.serial = "";
+    copy.photos = [];
+    copy.notes = [];
+    copy.createdAt = Date.now();
+    copy.updatedAt = Date.now();
+    openEditor(copy, false);
+  }
+
+  function openEditor(eq, markInherited) {
+    currentEquipment = normalizeEquipment(eq);
+    currentInheritedFlags = {};
+    pendingPhoto = null;
+    $("#preview").hidden = true;
+    $("#notePanel").hidden = true;
+    $("#compressionInfo").textContent = "";
+
+    const f = $("#equipmentForm");
+    f.reset();
+    f.elements.id.value = currentEquipment.id;
+
+    const textFields = [
+      "department", "puesto", "name", "manufacturer", "model",
+      "serial", "yearFab", "yearBuy", "extraNotes"
+    ];
+    textFields.forEach(k => {
+      const isInh = Boolean(markInherited && INHERITABLE_KEYS.includes(k) && currentEquipment[k]);
+      setFieldValue(k, currentEquipment[k] || "", isInh);
+    });
+
+    const pillFields = [
+      "configuration", "machineType", "checklist1215", "oca",
+      "ceChassis", "ceDeclaration", "authRequired", "manualSpanish",
+      "maintSpec", "maintRecord"
+    ];
+    pillFields.forEach(k => {
+      const isInh = Boolean(markInherited && INHERITABLE_KEYS.includes(k) && currentEquipment[k]);
+      setFieldValue(k, currentEquipment[k] || "", isInh);
+    });
+
+    f.elements.status.value = currentEquipment.status || "Borrador";
+    $("#editorTitle").textContent = currentEquipment.name
+      ? `Editar: ${currentEquipment.name}`
+      : "Nueva máquina";
+
+    renderPhotos();
+    renderNotes();
+    updateCompletenessUI();
+    $("#editor").hidden = false;
+    $("#editor").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function closeEditor() {
+    currentEquipment = null;
+    pendingPhoto = null;
+    $("#editor").hidden = true;
+    $("#preview").hidden = true;
+    $("#notePanel").hidden = true;
+    $("#equipmentForm").reset();
+  }
+
+  async function saveCurrentEquipment() {
+    const eq = readFormEquipment();
+    if (!eq.name) {
+      eq.name = prompt("Indica al menos el nombre de la máquina (Col. E):", "Máquina sin nombre") || "";
+      if (!eq.name.trim()) return null;
+      eq.name = eq.name.trim();
+      $("#equipmentForm").elements.name.value = eq.name;
+    }
+
+    // Marcar automáticamente como Completada si los 14 obligatorios están rellenos y estaba en Borrador
+    if (getMissingRequired(eq).length === 0 && eq.status === "Borrador") {
+      eq.status = "Completada";
+    }
+
+    await dbPut(eq);
+
+    // Actualizar últimos campos repetitivos de la visita activa para heredarlos en la siguiente máquina
+    if (eq.visitId) {
+      const visit = allRecords.find(r => r.id === eq.visitId);
+      if (visit) {
+        visit.lastDefaults = {
+          department: eq.department,
+          puesto: eq.puesto,
+          maintSpec: eq.maintSpec,
+          maintRecord: eq.maintRecord
+        };
+        visit.updatedAt = Date.now();
+        await dbPut(visit);
+      }
+    }
+
+    currentEquipment = eq;
+    await refreshAll();
+    return eq;
+  }
+
+  $("#btnNewMachine").onclick = startNewMachine;
+  $("#cancelEdit").onclick = closeEditor;
+  $("#btnCloseEditorTop").onclick = closeEditor;
+
+  $("#btnClearInherited").onclick = () => {
+    INHERITABLE_KEYS.forEach(k => setFieldValue(k, "", false));
+    updateCompletenessUI();
+  };
+
+  $("#btnSerialNoVisible").onclick = () => {
+    const input = $("#equipmentForm").elements.serial;
+    input.value = "NO VISIBLE / SOLICITAR";
+    updateCompletenessUI();
+  };
+
+  $("#equipmentForm").onsubmit = async e => {
+    e.preventDefault();
+    const saved = await saveCurrentEquipment();
+    if (saved) closeEditor();
+  };
+
+  $("#btnSaveAndNext").onclick = async () => {
+    const saved = await saveCurrentEquipment();
+    if (saved) {
+      startNewMachine();
+    }
+  };
+
+  // --- Compresión automática de fotos (Canvas max 1600px JPEG 0.78) ---
+  function compressImageFile(file, maxDim = 1600, quality = 0.78) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("No se pudo leer la imagen."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Formato de imagen no válido."));
+        img.onload = () => {
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          const approxBytes = Math.round((dataUrl.length * 3) / 4);
+          resolve({
+            dataUrl,
+            width: w,
+            height: h,
+            originalBytes: file.size || 0,
+            compressedBytes: approxBytes
+          });
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function resetPhotoInputs() {
+    $("#cameraInput").value = "";
+    $("#galleryInput").value = "";
+  }
+
+  async function handlePhotoSelection(fileList, source) {
+    const files = Array.from(fileList || []).filter(f => f && f.type.startsWith("image/"));
+    if (!files.length) return;
+    lastPhotoSource = source;
+
+    // Selección única (cámara o galería): muestra vista previa para revisar antes de guardar
+    if (files.length === 1) {
+      const file = files[0];
+      $("#compressionInfo").textContent = "Comprimiendo fotografía…";
+      try {
+        const res = await compressImageFile(file);
+        pendingPhoto = {
+          id: uid(),
+          data: res.dataUrl,
+          kind: selectedPhotoKind,
+          name: file.name || "foto.jpg",
+          source,
+          date: new Date().toISOString()
+        };
+        $("#previewImg").src = res.dataUrl;
+        const originLabel = source === "gallery" ? "Galería" : "Cámara";
+        $("#previewMeta").textContent = `${originLabel} · Tipo: ${selectedPhotoKind} · ${res.width}×${res.height}px · ${formatBytes(res.originalBytes)} → ${formatBytes(res.compressedBytes)}`;
+        $("#preview").hidden = false;
+        $("#compressionInfo").textContent = "";
+      } catch (err) {
+        $("#compressionInfo").textContent = "Error al procesar la foto: " + err.message;
+      }
+      return;
+    }
+
+    // Selección múltiple desde galería: comprime y añade el lote automáticamente
+    if (!currentEquipment) return;
+    currentEquipment.photos = currentEquipment.photos || [];
+    pendingPhoto = null;
+    $("#preview").hidden = true;
+
+    let added = 0;
+    let totalOrig = 0;
+    let totalComp = 0;
+    for (let i = 0; i < files.length; i++) {
+      $("#compressionInfo").textContent = `Comprimiendo foto ${i + 1} de ${files.length} desde galería…`;
+      try {
+        const res = await compressImageFile(files[i]);
+        currentEquipment.photos.push({
+          id: uid(),
+          data: res.dataUrl,
+          kind: selectedPhotoKind,
+          name: files[i].name || `galeria_${i + 1}.jpg`,
+          source: "gallery",
+          date: new Date().toISOString()
+        });
+        added++;
+        totalOrig += res.originalBytes;
+        totalComp += res.compressedBytes;
+      } catch (_) {
+        // Continúa con el resto de imágenes si alguna falla
+      }
+    }
+    resetPhotoInputs();
+    renderPhotos();
+    $("#compressionInfo").textContent = added
+      ? `${added} foto${added === 1 ? "" : "s"} añadida${added === 1 ? "" : "s"} desde galería (${formatBytes(totalOrig)} → ${formatBytes(totalComp)}).`
+      : "No se pudieron procesar las imágenes seleccionadas.";
+  }
+
+  $("#cameraInput").onchange = e => handlePhotoSelection(e.target.files, "camera");
+  $("#galleryInput").onchange = e => handlePhotoSelection(e.target.files, "gallery");
+
+  $("#acceptPhoto").onclick = async () => {
+    if (!pendingPhoto || !currentEquipment) return;
+    currentEquipment.photos = currentEquipment.photos || [];
+    currentEquipment.photos.push(pendingPhoto);
+    pendingPhoto = null;
+    $("#preview").hidden = true;
+    resetPhotoInputs();
+    renderPhotos();
+  };
+
+  $("#noSavePhoto").onclick = () => {
+    pendingPhoto = null;
+    $("#preview").hidden = true;
+    resetPhotoInputs();
+    if (selectedPhotoKind === "general" || selectedPhotoKind === "placa") {
+      $("#notePanel").hidden = false;
+      $("#photoNote").value = "Solicitar información a la empresa.";
+      $("#photoNote").focus();
+    }
+  };
+
+  $("#retakePhoto").onclick = () => {
+    resetPhotoInputs();
+    if (lastPhotoSource === "gallery") {
+      $("#galleryInput").click();
+    } else {
+      $("#cameraInput").click();
+    }
+  };
+
+  $("#discardPhoto").onclick = () => {
+    pendingPhoto = null;
+    $("#preview").hidden = true;
+    resetPhotoInputs();
+  };
+
+  $("#saveNote").onclick = () => {
+    if (!currentEquipment) return;
+    currentEquipment.notes = currentEquipment.notes || [];
+    currentEquipment.notes.push({
+      text: $("#photoNote").value.trim() || "Solicitar información a la empresa.",
+      date: new Date().toISOString(),
+      kind: selectedPhotoKind
+    });
+    $("#notePanel").hidden = true;
+    $("#photoNote").value = "Solicitar información a la empresa.";
+    renderNotes();
+  };
+
+  $("#cancelNote").onclick = () => {
+    $("#notePanel").hidden = true;
+    $("#photoNote").value = "Solicitar información a la empresa.";
+  };
+
+  function renderPhotos() {
+    const photos = currentEquipment?.photos || [];
+    $("#photoCountChip").textContent = `${photos.length} foto${photos.length === 1 ? "" : "s"}`;
+    const host = $("#photoList");
+    host.innerHTML = "";
+    photos.forEach((p, idx) => {
+      const wrap = document.createElement("div");
+      wrap.className = "photo-item";
+      const img = document.createElement("img");
+      img.src = p.data;
+      img.alt = p.kind || "foto";
+      img.onclick = () => openLightbox(p.data, `${p.kind || "Foto"} · ${new Date(p.date || Date.now()).toLocaleString()}`);
+      const lbl = document.createElement("small");
+      lbl.textContent = p.kind || "foto";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "secondary";
+      btn.textContent = "Quitar";
+      btn.onclick = () => {
+        if (confirm("¿Quitar esta fotografía?")) {
+          currentEquipment.photos.splice(idx, 1);
+          renderPhotos();
+        }
+      };
+      wrap.append(img, lbl, btn);
+      host.appendChild(wrap);
+    });
+  }
+
+  function renderNotes() {
+    const notes = currentEquipment?.notes || [];
+    const host = $("#notesList");
+    host.innerHTML = "";
+    notes.forEach((n, idx) => {
+      const item = document.createElement("div");
+      item.className = "note-item";
+      item.innerHTML = `
+        <div>
+          <strong>${escapeHtml(n.text)}</strong>
+          <small>${escapeHtml(n.kind || "observación")} · ${new Date(n.date || Date.now()).toLocaleDateString()}</small>
+        </div>
+        <button type="button" class="secondary small" aria-label="Eliminar nota">×</button>
+      `;
+      item.querySelector("button").onclick = () => {
+        currentEquipment.notes.splice(idx, 1);
+        renderNotes();
+      };
+      host.appendChild(item);
+    });
+  }
+
+  function openLightbox(src, caption) {
+    $("#lightboxImg").src = src;
+    $("#lightboxCaption").textContent = caption || "";
+    $("#lightbox").hidden = false;
+  }
+  $("#lightboxClose").onclick = () => { $("#lightbox").hidden = true; };
+  $("#lightbox").onclick = e => {
+    if (e.target === $("#lightbox")) $("#lightbox").hidden = true;
+  };
+
+  // --- Plantilla Excel personalizada opcional ---
+  function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function base64ToArrayBuffer(b64) {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  function dataUrlToUint8Array(dataUrl) {
+    const comma = dataUrl.indexOf(",");
+    const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+    return new Uint8Array(base64ToArrayBuffer(b64));
+  }
+
+  async function loadTemplateArrayBuffer() {
+    const custom = await dbGet(TEMPLATE_RECORD_ID);
+    if (custom && custom.dataBase64) {
+      return base64ToArrayBuffer(custom.dataBase64);
+    }
+    const resp = await fetch(BUNDLED_TEMPLATE_URL);
+    if (!resp.ok) {
+      throw new Error("No se encontró TD_EXCEL_MAQUINARIA.xlsx en el servidor/caché. Asegúrate de subir todos los archivos del ZIP.");
+    }
+    return resp.arrayBuffer();
+  }
+
+  $("#btnLoadCustomTemplate").onclick = () => $("#customTemplateInput").click();
+  $("#customTemplateInput").onchange = async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      await dbPut({
+        id: TEMPLATE_RECORD_ID,
+        type: "template",
+        fileName: file.name,
+        dataBase64: arrayBufferToBase64(buf),
+        updatedAt: Date.now()
+      });
+      await renderTemplateStatus();
+      $("#exportStatus").textContent = `Plantilla personalizada "${file.name}" guardada correctamente.`;
+    } catch (err) {
+      $("#exportStatus").textContent = "Error al guardar plantilla: " + err.message;
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  $("#btnResetTemplate").onclick = async () => {
+    await dbDelete(TEMPLATE_RECORD_ID);
+    await renderTemplateStatus();
+    $("#exportStatus").textContent = "Restaurado el molde integrado TD_EXCEL_MAQUINARIA.xlsx.";
+  };
+
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  // --- Exportar Excel (Carga Exel exacto) ---
+  $("#btnExportExcel").onclick = async () => {
+    const visit = getActiveVisit();
+    if (!visit) return;
+    const eqs = getVisitEquipments(visit.id);
+    if (!eqs.length) {
+      alert("Esta visita todavía no tiene máquinas registradas.");
+      return;
+    }
+
+    const incomplete = eqs.filter(e => getMissingRequired(e).length > 0);
+    if (incomplete.length > 0) {
+      const ok = confirm(
+        `Hay ${incomplete.length} máquina(s) con campos obligatorios (*) sin rellenar.\n\n` +
+        `¿Quieres exportar el Excel igualmente ahora?`
+      );
+      if (!ok) return;
+    }
+
+    $("#exportStatus").textContent = "Generando archivo Excel sobre plantilla Carga Exel…";
+    try {
+      const templateBuf = await loadTemplateArrayBuffer();
+      const rows = eqs.map(eq => [
+        eq.department || "",
+        eq.puesto || "",
+        eq.configuration || "",
+        eq.machineType || "",
+        eq.name || "",
+        eq.manufacturer || "",
+        eq.model || "",
+        eq.serial || "",
+        eq.yearFab || "",
+        eq.yearBuy || "",
+        eq.checklist1215 || "",
+        eq.oca || "",
+        eq.ceChassis || "",
+        eq.ceDeclaration || "",
+        eq.authRequired || "",
+        eq.manualSpanish || "",
+        eq.maintSpec || "",
+        eq.maintRecord || ""
+      ]);
+
+      const blob = await window.PRLXlsxExporter.generateXlsxFromTemplate(templateBuf, rows);
+      const fname = `MAQUINARIA_${sanitizeFilename(visit.company)}_${sanitizeFilename(visit.center)}_${visit.date || todayISO()}.xlsx`;
+      triggerDownload(blob, fname);
+      $("#exportStatus").textContent = `Excel generado: ${fname} (${eqs.length} equipos, molde Carga Exel + Hoja1 intactos).`;
+    } catch (err) {
+      $("#exportStatus").textContent = "Error al exportar Excel: " + err.message;
+    }
+  };
+
+  // --- Exportar Paquete Auxiliar (Fotos etiquetadas + Observaciones + Informe HTML) ---
+  $("#btnExportAuxZip").onclick = async () => {
+    const visit = getActiveVisit();
+    if (!visit) return;
+    const eqs = getVisitEquipments(visit.id);
+    if (!eqs.length) {
+      alert("Esta visita todavía no tiene máquinas registradas.");
+      return;
+    }
+
+    $("#exportStatus").textContent = "Empaquetando fotografías y observaciones en ZIP…";
+    try {
+      const zipFiles = [];
+      const obsLines = [
+        `PRL SCAN v1.0 - RESUMEN DE OBSERVACIONES`,
+        `Empresa: ${visit.company}`,
+        `Centro: ${visit.center}`,
+        `Fecha: ${visit.date}`,
+        visit.notes ? `Notas visita: ${visit.notes}` : "",
+        `==================================================`,
+        ""
+      ].filter(Boolean);
+
+      const htmlCards = [];
+      let totalPhotos = 0;
+
+      eqs.forEach((eq, i) => {
+        const num = String(i + 1).padStart(2, "0");
+        const safeName = sanitizeFilename(eq.name || "equipo");
+        const safeSerial = sanitizeFilename(eq.serial || "sin_serie");
+        const photoNames = [];
+
+        (eq.photos || []).forEach((p, pi) => {
+          const kind = sanitizeFilename(p.kind || "foto");
+          const photoPath = `fotos/${num}_${safeName}_${safeSerial}_${kind}_${pi + 1}.jpg`;
+          zipFiles.push({
+            name: photoPath,
+            data: dataUrlToUint8Array(p.data),
+            compress: false // JPEG ya está comprimido
+          });
+          photoNames.push(photoPath);
+          totalPhotos++;
+        });
+
+        const eqNotes = [];
+        if (eq.extraNotes) eqNotes.push(eq.extraNotes);
+        (eq.notes || []).forEach(n => eqNotes.push(`[${n.kind || "nota"}] ${n.text}`));
+
+        const missing = getMissingRequired(eq).map(m => m.label);
+        if (eqNotes.length || missing.length) {
+          obsLines.push(`${num}. ${eq.name || "Sin nombre"} (S/N: ${eq.serial || "—"}) · ${eq.department || "—"} / ${eq.puesto || "—"}`);
+          if (missing.length) obsLines.push(`   Pendiente obligatorio: ${missing.join(", ")}`);
+          eqNotes.forEach(t => obsLines.push(`   Nota: ${t}`));
+          obsLines.push("");
+        }
+
+        htmlCards.push(`
+          <section class="card">
+            <h2>${num}. ${escapeHtml(eq.name || "Sin nombre")} <small>(${escapeHtml(eq.serial || "Sin nº serie")})</small></h2>
+            <p><strong>Ubicación:</strong> ${escapeHtml(eq.department || "—")} · ${escapeHtml(eq.puesto || "—")}</p>
+            <p><strong>Marca / Modelo / Años:</strong> ${escapeHtml(eq.manufacturer || "—")} / ${escapeHtml(eq.model || "—")} · Fab: ${escapeHtml(eq.yearFab || "—")} · Compra: ${escapeHtml(eq.yearBuy || "—")}</p>
+            <p><strong>Clasificación:</strong> ${escapeHtml(eq.configuration || "—")} · ${escapeHtml(eq.machineType || "—")}</p>
+            ${missing.length ? `<p class="warn"><strong>Faltan campos obligatorios:</strong> ${escapeHtml(missing.join(", "))}</p>` : ""}
+            ${eqNotes.length ? `<p><strong>Observaciones:</strong><br>${eqNotes.map(escapeHtml).join("<br>")}</p>` : ""}
+            ${photoNames.length ? `<div class="thumbs">${photoNames.map(pn => `<figure><img src="${escapeHtml(pn)}" alt=""><figcaption>${escapeHtml(pn.replace("fotos/", ""))}</figcaption></figure>`).join("")}</div>` : "<p><em>Sin fotografías</em></p>"}
+          </section>
+        `);
+      });
+
+      const reportHtml = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Informe auxiliar - ${escapeHtml(visit.company)}</title>
+<style>body{font:14px/1.45 system-ui,sans-serif;max-width:960px;margin:20px auto;padding:0 14px;color:#172633}h1{color:#173b57;border-bottom:2px solid #173b57;padding-bottom:8px}.card{border:1px solid #d5e0e7;border-radius:10px;padding:12px 14px;margin:12px 0;page-break-inside:avoid}.warn{color:#b45309;background:#fef3c7;padding:6px 8px;border-radius:6px}.thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}figure{margin:0;width:210px}figure img{width:100%;height:150px;object-fit:cover;border-radius:6px;border:1px solid #cbd7e0}figcaption{font-size:11px;color:#5c707e;word-break:break-all}</style></head>
+<body><h1>Informe auxiliar de visita · PRL Scan v1.0.1</h1>
+<p><strong>Empresa:</strong> ${escapeHtml(visit.company)} · <strong>Centro:</strong> ${escapeHtml(visit.center)} · <strong>Fecha:</strong> ${escapeHtml(visit.date)}</p>
+${visit.notes ? `<p><strong>Notas de visita:</strong> ${escapeHtml(visit.notes)}</p>` : ""}
+${htmlCards.join("")}
+</body></html>`;
+
+      zipFiles.push({ name: "resumen_visita.html", data: reportHtml, compress: true });
+      zipFiles.push({ name: "observaciones.txt", data: obsLines.join("\n"), compress: true });
+
+      const zipBlob = await window.PRLXlsxExporter.createZipArchive(zipFiles);
+      const fname = `FOTOS_NOTAS_${sanitizeFilename(visit.company)}_${sanitizeFilename(visit.center)}_${visit.date || todayISO()}.zip`;
+      triggerDownload(zipBlob, fname);
+      $("#exportStatus").textContent = `Paquete auxiliar descargado: ${fname} (${totalPhotos} fotos + resumen HTML + observaciones).`;
+    } catch (err) {
+      $("#exportStatus").textContent = "Error al crear paquete auxiliar: " + err.message;
+    }
+  };
+
+  // --- Copias de seguridad JSON (compatible con v0.3.1 y v1.0) ---
+  function validBackup(data) {
+    return (
+      data &&
+      data.app === "PRL Scan" &&
+      Array.isArray(data.records) &&
+      data.records.every(
+        x =>
+          x &&
+          typeof x === "object" &&
+          typeof x.id === "string" &&
+          ["visit", "company", "center", "department", "section", "equipment"].includes(x.type)
+      )
+    );
+  }
+
+  $("#exportBackup").onclick = async () => {
+    try {
+      const records = (await dbGetAll()).filter(r => r.type !== "template");
+      const backup = {
+        app: "PRL Scan",
+        backupVersion: 2,
+        exportedAt: new Date().toISOString(),
+        records
+      };
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json;charset=utf-8" });
+      triggerDownload(blob, `PRLScan_copia_${stamp}.json`);
+      $("#backupStatus").textContent = `Copia descargada correctamente (${records.length} registros).`;
+    } catch (err) {
+      $("#backupStatus").textContent = "No se pudo crear la copia: " + err.message;
+    }
+  };
+
+  $("#importBackupButton").onclick = () => $("#importBackupFile").click();
+  $("#importBackupFile").onchange = async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!validBackup(parsed)) {
+        throw new Error("El archivo no tiene el formato válido de una copia de PRL Scan.");
+      }
+      if (
+        !confirm(
+          `La copia contiene ${parsed.records.length} registros.\n` +
+          `Se añadirán los nuevos y se actualizarán los que tengan el mismo ID. ¿Continuar?`
+        )
+      ) {
+        return;
+      }
+      const tx = db.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      for (const rec of parsed.records) {
+        store.put(rec.type === "equipment" ? normalizeEquipment(rec) : rec);
+      }
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error("Importación cancelada"));
+      });
+      await refreshAll();
+      $("#backupStatus").textContent = `Importación completada: ${parsed.records.length} registros procesados.`;
+    } catch (err) {
+      $("#backupStatus").textContent = "No se pudo importar la copia: " + err.message;
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  // --- Buscador y estado de red ---
+  $("#searchInput").addEventListener("input", renderRecords);
+
+  function updateOnlineBadge() {
+    const badge = $("#netBadge");
+    if (navigator.onLine) {
+      badge.textContent = "Online";
+      badge.className = "net-badge online";
+    } else {
+      badge.textContent = "Modo Offline";
+      badge.className = "net-badge offline";
+    }
+  }
+  window.addEventListener("online", updateOnlineBadge);
+  window.addEventListener("offline", updateOnlineBadge);
+
+  // --- Arranque ---
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    });
+  }
+
+  (async () => {
+    try {
+      initStaticControls();
+      updateOnlineBadge();
+      db = await openDB();
+      await refreshAll();
+    } catch (err) {
+      alert("No se pudo abrir el almacenamiento local: " + err.message);
+    }
+  })();
+})();

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#173b57"/>
+  <rect x="64" y="88" width="384" height="336" rx="36" fill="none" stroke="#8fd3fe" stroke-width="24"/>
+  <path d="M132 210h248M132 276h184M132 342h124" stroke="#ffffff" stroke-width="24" stroke-linecap="round"/>
+  <circle cx="364" cy="332" r="54" fill="#10b981"/>
+  <path d="M338 332l18 18 36-38" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="132" y="164" fill="#8fd3fe" font-family="system-ui,sans-serif" font-size="44" font-weight="800">PRL SCAN</text>
+</svg>

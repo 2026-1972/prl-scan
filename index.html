@@ -1,56 +1,382 @@
 <!doctype html>
 <html lang="es">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#173b57"><link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="styles.css"><title>PRL Scan</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#173b57">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <title>PRL Scan v1.0.1</title>
 </head>
 <body>
-<header><h1>PRL Scan</h1><p>Captura y organización de equipos de trabajo</p></header>
-<main>
-<section class="panel">
-<h2>Empresas y equipos</h2>
-<div id="status" class="muted">Cargando datos locales…</div>
-<div class="actions"><button id="newCompany">Nueva empresa</button><button id="newCenter">Nuevo centro</button><button id="newDept">Nuevo departamento</button><button id="newEquipment">Nuevo equipo</button></div>
-</section>
-<section class="panel" id="backupPanel">
-<h2>Copias de seguridad</h2>
-<p class="muted">Guarda una copia de las empresas, centros, departamentos, equipos, fotografías y observaciones almacenados en este navegador. La copia se descarga en formato JSON.</p>
-<div class="actions">
-<button id="exportBackup" type="button">Descargar copia de seguridad</button>
-<button id="importBackupButton" type="button" class="secondary">Importar copia de seguridad</button>
-<input id="importBackupFile" type="file" accept=".json,application/json" hidden>
-</div>
-<p id="backupStatus" class="muted" aria-live="polite">La importación añade los registros de la copia y actualiza los que tengan el mismo identificador.</p>
-</section>
-<section class="panel"><h2>Registros</h2><div id="records"></div></section>
-<section class="panel" id="editor" hidden>
-<h2 id="editorTitle">Ficha de equipo</h2>
-<form id="equipmentForm">
-<input type="hidden" name="id">
-<label>Empresa<input name="company" required></label>
-<label>Centro<input name="center"></label>
-<label>Departamento / sección<input name="department"></label>
-<label>Tipo de máquina<input name="machineType"></label>
-<label>Nombre del equipo<input name="name" required></label>
-<label>Configuración<select name="configuration"><option>Simple</option><option>Compuesta</option></select></label>
-<label>Fabricante<input name="manufacturer"></label>
-<label>Modelo<input name="model"></label>
-<label>Número de serie<input name="serial"></label>
-<label>Año de fabricación<input name="year"></label>
-<label>Estado de ficha<select name="status"><option>Borrador</option><option>En revisión</option><option>Completada</option></select></label>
-<div class="actions"><button type="submit">Guardar ficha</button><button type="button" class="secondary" id="cancelEdit">Cancelar</button></div>
-</form>
-</section>
-<section class="panel" id="photoPanel" hidden>
-<h2>Fotografías del equipo</h2><p class="muted">Selecciona el tipo de imagen. Antes de guardar podrás revisarla y repetirla.</p>
-<label>Tipo de fotografía<select id="photoKind"><option value="placa">Placa de características</option><option value="general">Fotografía general</option><option value="detalle">Detalle</option><option value="contexto">Entorno / contexto</option></select></label>
-<label>Tomar foto o elegir de galería<input id="photoInput" type="file" accept="image/*" capture="environment"></label>
-<div id="preview" hidden><img id="previewImg" alt="Vista previa"><div class="actions"><button id="acceptPhoto" type="button">Sí, guardar foto</button><button id="noSavePhoto" type="button" class="secondary">No guardar</button><button id="retakePhoto" type="button" class="secondary">Repetir / elegir otra</button><button id="discardPhoto" type="button" class="secondary">Cancelar</button></div></div>
-<div id="notePanel" hidden><label>Observación / información pendiente<textarea id="photoNote" rows="3">Solicitar información a la empresa.</textarea></label><div class="actions"><button id="saveNote" type="button">Guardar observación</button><button id="cancelNote" type="button" class="secondary">Cancelar</button></div></div>
-<div id="photoList"></div>
-</section>
-</main>
-<footer>Los datos se guardan localmente en este navegador. Descarga copias de seguridad periódicas y guárdalas en un lugar seguro. No introduzcas datos reales sensibles en un repositorio público.</footer>
-<script src="app.js"></script>
-</body></html>
+  <header class="app-header">
+    <div class="header-row">
+      <div>
+        <h1>PRL Scan <span class="ver-badge">v1.0.1</span></h1>
+        <p>Inspección offline de maquinaria · Plantilla Carga Exel</p>
+      </div>
+      <span id="netBadge" class="net-badge online" title="Estado de conexión">Online</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- VISITA ACTIVA -->
+    <section class="panel" id="visitPanel">
+      <div class="panel-head">
+        <h2>1. Visita activa</h2>
+        <button id="btnNewVisit" type="button" class="small">+ Nueva visita</button>
+      </div>
+
+      <div id="visitEmpty" class="empty-callout" hidden>
+        <p>Crea tu primera visita indicando <strong>Empresa</strong>, <strong>Centro</strong> y <strong>Fecha</strong> para empezar a registrar máquinas.</p>
+        <button id="btnCreateFirstVisit" type="button">Crear primera visita</button>
+      </div>
+
+      <div id="visitControls" hidden>
+        <div class="visit-selector-row">
+          <label class="grow">Seleccionar visita
+            <select id="visitSelect"></select>
+          </label>
+          <div class="visit-mini-actions">
+            <button id="btnEditVisit" type="button" class="secondary small" title="Editar visita">Editar</button>
+            <button id="btnDeleteVisit" type="button" class="danger-ghost small" title="Eliminar visita">Borrar</button>
+          </div>
+        </div>
+
+        <div id="visitSummary" class="visit-summary"></div>
+
+        <label class="switch-row">
+          <input type="checkbox" id="inheritToggle" checked>
+          <span><strong>Heredar campos repetitivos</strong> de la máquina anterior <small>(Departamento, Puesto y las 2 respuestas de Mantenimiento)</small></span>
+        </label>
+
+        <div class="actions primary-cta-row">
+          <button id="btnNewMachine" type="button" class="cta-main">+ Nueva máquina</button>
+        </div>
+      </div>
+
+      <!-- Formulario crear/editar visita -->
+      <form id="visitForm" class="sub-card" hidden>
+        <h3 id="visitFormTitle">Nueva visita</h3>
+        <input type="hidden" name="id">
+        <label>Empresa*
+          <input name="company" required placeholder="Ej. Talleres García S.L.">
+        </label>
+        <label>Centro de trabajo*
+          <input name="center" required placeholder="Ej. Nave Polígono Sabón">
+        </label>
+        <label>Fecha de visita*
+          <input name="date" type="date" required>
+        </label>
+        <label>Notas generales de la visita (opcional)
+          <input name="notes" placeholder="Persona de contacto, observaciones generales...">
+        </label>
+        <div class="actions">
+          <button type="submit">Guardar visita</button>
+          <button type="button" class="secondary" id="btnCancelVisit">Cancelar</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- EDITOR DE MÁQUINA (18 COLUMNAS + FOTOS) -->
+    <section class="panel editor-panel" id="editor" hidden>
+      <div class="panel-head sticky-editor-head">
+        <div>
+          <h2 id="editorTitle">Nueva máquina</h2>
+          <div id="completenessBar" class="completeness-badge">0/14 obligatorios</div>
+        </div>
+        <button type="button" class="secondary small" id="btnCloseEditorTop">Cerrar</button>
+      </div>
+
+      <div id="inheritedBanner" class="inherited-banner" hidden>
+        <span>Campos repetitivos heredados de la máquina anterior (Departamento, Puesto y Mantenimiento).</span>
+        <button type="button" id="btnClearInherited" class="link-btn">Limpiar</button>
+      </div>
+
+      <!-- BLOQUE 1: FOTOS (ARRIBA PARA CAPTURA RÁPIDA EN CAMPO) -->
+      <div class="form-block" id="photoBlock">
+        <div class="block-title">
+          <h3>Fotografías del equipo</h3>
+          <span id="photoCountChip" class="chip">0 fotos</span>
+        </div>
+        <p class="muted small-text">Las fotos se comprimen automáticamente (máx. 1600 px) para leer chapas sin llenar la memoria del móvil.</p>
+
+        <div class="field-label">Tipo de fotografía</div>
+        <div class="pill-group four-cols" id="photoKindPills">
+          <button type="button" class="pill active" data-value="placa">Placa</button>
+          <button type="button" class="pill" data-value="general">General</button>
+          <button type="button" class="pill" data-value="detalle">Detalle</button>
+          <button type="button" class="pill" data-value="contexto">Entorno</button>
+        </div>
+
+        <div class="photo-source-grid">
+          <label class="camera-btn">
+            <span>Hacer foto (Cámara)</span>
+            <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden>
+          </label>
+          <label class="camera-btn gallery-btn">
+            <span>Elegir de galería</span>
+            <input id="galleryInput" type="file" accept="image/*" multiple hidden>
+          </label>
+        </div>
+        <div id="compressionInfo" class="muted small-text" aria-live="polite"></div>
+
+        <div id="preview" class="preview-box" hidden>
+          <img id="previewImg" alt="Vista previa de fotografía">
+          <div id="previewMeta" class="muted small-text"></div>
+          <div class="actions">
+            <button id="acceptPhoto" type="button">Sí, guardar foto</button>
+            <button id="noSavePhoto" type="button" class="secondary">No guardar</button>
+            <button id="retakePhoto" type="button" class="secondary">Repetir</button>
+            <button id="discardPhoto" type="button" class="secondary">Cancelar</button>
+          </div>
+        </div>
+
+        <div id="notePanel" class="sub-card" hidden>
+          <label>Observación / información pendiente (se guardará para el informe auxiliar)
+            <textarea id="photoNote" rows="3">Solicitar información a la empresa.</textarea>
+          </label>
+          <div class="actions">
+            <button id="saveNote" type="button">Guardar observación</button>
+            <button id="cancelNote" type="button" class="secondary">Cancelar</button>
+          </div>
+        </div>
+
+        <div id="photoList" class="photo-grid"></div>
+        <div id="notesList" class="notes-list"></div>
+      </div>
+
+      <!-- FORMULARIO 18 COLUMNAS EXACTAS -->
+      <form id="equipmentForm" novalidate>
+        <input type="hidden" name="id">
+
+        <!-- BLOQUE 2: UBICACIÓN Y CLASIFICACIÓN (A-D) -->
+        <div class="form-block">
+          <h3>Ubicación y clasificación (Cols. A–D)</h3>
+
+          <label>
+            <span class="lbl-row"><span>A. Departamento*</span><span class="inh-tag" data-inh="department" hidden>Heredado</span></span>
+            <input name="department" list="deptSuggestions" placeholder="Ej. Taller / Producción / Almacén" autocomplete="off">
+          </label>
+          <datalist id="deptSuggestions"></datalist>
+
+          <label>
+            <span class="lbl-row"><span>B. Puesto*</span><span class="inh-tag" data-inh="puesto" hidden>Heredado</span></span>
+            <input name="puesto" list="puestoSuggestions" placeholder="Ej. Carretillero / Operario de torno" autocomplete="off">
+          </label>
+          <datalist id="puestoSuggestions"></datalist>
+
+          <div class="field-group">
+            <div class="field-label">C. Simple / Compuesta*</div>
+            <input type="hidden" name="configuration">
+            <div class="pill-group three-cols" data-target="configuration">
+              <button type="button" class="pill" data-value="SIMPLE">SIMPLE</button>
+              <button type="button" class="pill" data-value="COMPUESTA">COMPUESTA</button>
+              <button type="button" class="pill" data-value="NO CHECKLIST">NO CHECKLIST</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label">D. Tipo de máquina*</div>
+            <input type="hidden" name="machineType">
+            <div class="type-cards" id="machineTypeCards"></div>
+          </div>
+        </div>
+
+        <!-- BLOQUE 3: IDENTIFICACIÓN / PLACA (E-J) -->
+        <div class="form-block">
+          <h3>Identificación y placa (Cols. E–J)</h3>
+
+          <label>E. Nombre de la máquina*
+            <input name="name" placeholder="Ej. Carretilla elevadora / Torno paralelo">
+          </label>
+
+          <div class="two-col-grid">
+            <label>F. Fabricante
+              <input name="manufacturer" placeholder="Ej. Linde / Samsung">
+            </label>
+            <label>G. Modelo
+              <input name="model" placeholder="Ej. Modelo A">
+            </label>
+          </div>
+
+          <label>
+            <span class="lbl-row">
+              <span>H. Número de serie*</span>
+              <button type="button" class="link-btn small-link" id="btnSerialNoVisible">Marcar "NO VISIBLE"</button>
+            </span>
+            <input name="serial" placeholder="Ej. 12345">
+          </label>
+
+          <div class="two-col-grid">
+            <label>I. Año de fabricación
+              <input name="yearFab" inputmode="numeric" maxlength="4" placeholder="Ej. 2010">
+            </label>
+            <label>J. Año de compra
+              <input name="yearBuy" inputmode="numeric" maxlength="4" placeholder="Ej. 2012">
+            </label>
+          </div>
+        </div>
+
+        <!-- BLOQUE 4: RD 1215/97, CE Y MANUAL (K-P) -->
+        <div class="form-block">
+          <h3>RD 1215/97, Marcado CE y Documentación (Cols. K–P)</h3>
+
+          <div class="field-group">
+            <div class="field-label">K. ¿Se ha pasado el Check-List 1215/97?*</div>
+            <input type="hidden" name="checklist1215">
+            <div class="pill-group four-cols" data-target="checklist1215" data-list="lista4"></div>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label">L. ¿Ha sido adecuada por O.C.A.?*</div>
+            <input type="hidden" name="oca">
+            <div class="pill-group four-cols" data-target="oca" data-list="lista4"></div>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label">M. ¿Dispone de marcado CE sobre el chasis?*</div>
+            <input type="hidden" name="ceChassis">
+            <div class="pill-group four-cols" data-target="ceChassis" data-list="lista4"></div>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label">N. ¿Tiene declaración de conformidad "CE"?*</div>
+            <input type="hidden" name="ceDeclaration">
+            <div class="pill-group four-cols" data-target="ceDeclaration" data-list="lista4"></div>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label">O. ¿Se necesita autorización de uso?*</div>
+            <input type="hidden" name="authRequired">
+            <div class="pill-group two-cols" data-target="authRequired" data-list="lista2"></div>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label">P. ¿Tiene manual de Instrucciones en castellano?*</div>
+            <input type="hidden" name="manualSpanish">
+            <div class="pill-group four-cols" data-target="manualSpanish" data-list="lista4"></div>
+          </div>
+        </div>
+
+        <!-- BLOQUE 5: MANTENIMIENTO (Q-R, HEREDABLES) -->
+        <div class="form-block">
+          <h3>Mantenimiento (Cols. Q–R)</h3>
+
+          <div class="field-group">
+            <div class="field-label lbl-row">
+              <span>Q. ¿La empresa ejecuta el mantenimiento según especificaciones del fabricante?*</span>
+              <span class="inh-tag" data-inh="maintSpec" hidden>Heredado</span>
+            </div>
+            <input type="hidden" name="maintSpec">
+            <div class="pill-group two-cols" data-target="maintSpec" data-list="lista2"></div>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label lbl-row">
+              <span>R. ¿La empresa tiene registro documental de los mantenimientos?*</span>
+              <span class="inh-tag" data-inh="maintRecord" hidden>Heredado</span>
+            </div>
+            <input type="hidden" name="maintRecord">
+            <div class="pill-group two-cols" data-target="maintRecord" data-list="lista2"></div>
+          </div>
+        </div>
+
+        <!-- BLOQUE 6: DATOS INTERNOS (NO VAN AL EXCEL DE CARGA MASIVA) -->
+        <div class="form-block">
+          <h3>Notas internas (solo paquete auxiliar)</h3>
+          <label>Estado de ficha
+            <select name="status">
+              <option value="Borrador">Borrador</option>
+              <option value="En revisión">En revisión</option>
+              <option value="Completada">Completada</option>
+            </select>
+          </label>
+          <label>Observaciones técnicas / enlaces a manuales
+            <textarea name="extraNotes" rows="3" placeholder="Potencia, tensión, deficiencias observadas, solicitud de documentación..."></textarea>
+          </label>
+        </div>
+
+        <div class="editor-actions-bar">
+          <button type="button" id="btnSaveAndNext" class="cta-main">Guardar y siguiente máquina</button>
+          <div class="actions two-btn-row">
+            <button type="submit" id="btnSaveReturn">Guardar y volver</button>
+            <button type="button" class="secondary" id="cancelEdit">Cancelar</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <!-- LISTADO DE MÁQUINAS DE LA VISITA -->
+    <section class="panel" id="recordsPanel">
+      <div class="panel-head">
+        <h2 id="recordsHeading">2. Máquinas registradas</h2>
+        <span id="recordsCounter" class="chip">0</span>
+      </div>
+      <div class="filter-row">
+        <input id="searchInput" type="search" placeholder="Buscar por nombre, serie, puesto o departamento...">
+      </div>
+      <div id="records"></div>
+    </section>
+
+    <!-- EXPORTACIÓN DE LA VISITA ACTIVA -->
+    <section class="panel" id="exportPanel">
+      <h2>3. Cerrar visita y exportar</h2>
+      <p class="muted small-text">Genera el archivo <strong>.xlsx</strong> exacto sobre tu molde (<code>Carga Exel</code> + hoja oculta <code>Hoja1</code> + todos los desplegables intactos) y aparte un <strong>.zip</strong> con las fotos etiquetadas y observaciones.</p>
+
+      <div class="actions export-buttons">
+        <button id="btnExportExcel" type="button" class="btn-excel">Exportar Excel (Carga Exel)</button>
+        <button id="btnExportAuxZip" type="button" class="secondary">Exportar Fotos y Notas (.zip)</button>
+      </div>
+      <p id="exportStatus" class="muted small-text" aria-live="polite"></p>
+
+      <details class="sub-details">
+        <summary>Molde Excel: <strong id="templateStateLabel">TD_EXCEL_MAQUINARIA.xlsx (integrado)</strong></summary>
+        <p class="muted small-text">La app ya incluye una réplica exacta de <code>TD_EXCEL_MAQUINARIA.xlsx</code>. Si deseas usar byte a byte tu archivo corporativo original (con su formato o metadatos propios), cárgalo una sola vez aquí y quedará guardado en este móvil.</p>
+        <div class="actions">
+          <button id="btnLoadCustomTemplate" type="button" class="secondary small">Cargar mi TD_EXCEL_MAQUINARIA.xlsx</button>
+          <button id="btnResetTemplate" type="button" class="secondary small" hidden>Restaurar molde integrado</button>
+          <input id="customTemplateInput" type="file" accept=".xlsx" hidden>
+        </div>
+      </details>
+    </section>
+
+    <!-- EQUIPOS HEREDADOS SIN VISITA (COMPATIBILIDAD v0.3.1) -->
+    <section class="panel" id="legacyPanel" hidden>
+      <div class="panel-head">
+        <h2>Equipos anteriores sin visita asignada</h2>
+        <span id="legacyCount" class="chip">0</span>
+      </div>
+      <p class="muted small-text">Son equipos guardados con la versión anterior (v0.3.1) o importados sin visita. Puedes asignarlos a tu visita activa en un toque o editarlos.</p>
+      <div id="legacyRecords"></div>
+    </section>
+
+    <!-- COPIAS DE SEGURIDAD JSON -->
+    <section class="panel" id="backupPanel">
+      <details>
+        <summary class="panel-summary"><strong>Copias de seguridad (JSON)</strong> · Compatible con v0.3.1 y v1.0</summary>
+        <p class="muted small-text">Guarda una copia íntegra de visitas, equipos, fotografías y observaciones almacenados en este navegador.</p>
+        <div class="actions">
+          <button id="exportBackup" type="button" class="small">Descargar copia JSON</button>
+          <button id="importBackupButton" type="button" class="secondary small">Importar copia JSON</button>
+          <input id="importBackupFile" type="file" accept=".json,application/json" hidden>
+        </div>
+        <p id="backupStatus" class="muted small-text" aria-live="polite">La importación combina registros por identificador sin borrar lo que ya tengas.</p>
+      </details>
+    </section>
+  </main>
+
+  <!-- VISOR DE FOTO A PANTALLA COMPLETA -->
+  <div id="lightbox" class="lightbox" hidden>
+    <button type="button" id="lightboxClose" class="lightbox-close" aria-label="Cerrar">×</button>
+    <img id="lightboxImg" alt="Fotografía ampliada">
+    <p id="lightboxCaption"></p>
+  </div>
+
+  <footer>PRL Scan v1.0.1 · Todos los datos se guardan localmente en tu navegador (100 % offline). Haz copias JSON periódicas.</footer>
+
+  <script src="xlsx-exporter.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

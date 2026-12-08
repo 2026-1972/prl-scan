@@ -1,9 +1,19 @@
 {
-  "name": "PRL Scan",
+  "name": "PRL Scan — Inspección de Maquinaria",
   "short_name": "PRL Scan",
+  "description": "Captura offline de equipos de trabajo y exportación a plantilla TD_EXCEL_MAQUINARIA.xlsx",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#f2f5f7",
   "theme_color": "#173b57",
-  "lang": "es"
+  "lang": "es",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
